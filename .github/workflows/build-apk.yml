@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-android-apk-${{ github.ref }}
@@ -19,6 +19,8 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
 
     steps:
       - name: Checkout repository
@@ -105,6 +107,44 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  install-and-release:
+    needs: build-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: MindBox-Android-APK
+
+      - name: Prepare Android installation test
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.build-apk.outputs.sha256 }}
+        run: |
+          echo "$EXPECTED_SHA256  MindBox.apk" | sha256sum --check
+          sudo chown "$(id -un)" /dev/kvm
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq latest-apk <<< "$tags"; then
+            gh release download latest-apk --repo "$GITHUB_REPOSITORY" --pattern MindBox.apk --dir "$RUNNER_TEMP/previous"
+            echo "PREVIOUS_APK=$RUNNER_TEMP/previous/MindBox.apk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Test clean install and update on Android 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: |
+            adb shell getprop ro.product.cpu.abilist
+            adb install --no-incremental MindBox.apk
+            adb uninstall com.mindbox.app
+            adb install --no-incremental "${PREVIOUS_APK:-MindBox.apk}"
+            adb install --no-incremental -r MindBox.apk
+
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
@@ -113,7 +153,7 @@ jobs:
           body: |
             Signed Android APK build (`v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) from `${{ github.ref_name }}` (${{ github.sha }}).
 
-            **SHA256:** `${{ steps.verify.outputs.sha256 }}`
+            **SHA256:** `${{ needs.build-apk.outputs.sha256 }}`
 
             **Install:** Download `MindBox.apk`, enable "Install unknown apps" for your browser/file manager, then open the APK.
           files: MindBox.apk
