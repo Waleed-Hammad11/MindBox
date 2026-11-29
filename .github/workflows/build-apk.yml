@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -32,10 +36,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Check Android SDK environment
+      - name: Set up Android build tools
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -la "$ANDROID_HOME/build-tools" || true
+          ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1 >> "$GITHUB_PATH"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
       - name: Install dependencies
@@ -56,42 +60,42 @@ jobs:
           ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon
 
       - name: Align and sign APK with Release Keystore (v1 + v2 + v3)
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
-          echo "Using build-tools: $BUILD_TOOLS"
+          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEYSTORE_PASSWORD:?Missing KEYSTORE_PASSWORD}"
+          umask 077
+          keystore="$RUNNER_TEMP/mindbox-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
 
-          keytool -genkeypair -v \
-            -keystore mindbox-release.jks \
-            -storepass mindbox1234 \
-            -keypass mindbox1234 \
-            -alias mindbox \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=MindBox, OU=Mobile, O=MindBox, L=Cairo, S=Cairo, C=EG"
-
-          "$BUILD_TOOLS/zipalign" -P 16 -f 4 \
+          zipalign -P 16 -f 4 \
             android/app/build/outputs/apk/release/app-release.apk \
-            MindBox-aligned.apk \
-          || "$BUILD_TOOLS/zipalign" -p -f 4 \
-            android/app/build/outputs/apk/release/app-release.apk \
-            MindBox-aligned.apk
+            "$RUNNER_TEMP/MindBox-aligned.apk"
 
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks mindbox-release.jks \
-            --ks-pass pass:mindbox1234 \
-            --key-pass pass:mindbox1234 \
+          apksigner sign \
+            --ks "$keystore" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEYSTORE_PASSWORD \
             --ks-key-alias mindbox \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
             --out MindBox.apk \
-            MindBox-aligned.apk
+            "$RUNNER_TEMP/MindBox-aligned.apk"
 
-      - name: Verify signed APK and inspect icon/badging
+      - name: Verify signed APK and calculate SHA256
+        id: verify
+        shell: bash
         run: |
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs MindBox.apk
-          "$BUILD_TOOLS/aapt2" dump badging MindBox.apk | head -n 30
-          ls -lh MindBox.apk
+          apksigner verify --verbose --print-certs MindBox.apk
+          zipalign -c -P 16 4 MindBox.apk
+          unzip -tq MindBox.apk
+          aapt2 dump badging MindBox.apk | sed -n '1,40p'
+          sha256=$(sha256sum MindBox.apk | cut -d ' ' -f 1)
+          echo "SHA256: $sha256"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -99,12 +103,19 @@ jobs:
           name: MindBox-Android-APK
           path: MindBox.apk
           if-no-files-found: error
+          retention-days: 30
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
           name: MindBox Latest Android APK
-          body: Signed Android APK build (`v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) from `main` (${{ github.sha }}).
+          body: |
+            Signed Android APK build (`v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) from `${{ github.ref_name }}` (${{ github.sha }}).
+
+            **SHA256:** `${{ steps.verify.outputs.sha256 }}`
+
+            **Install:** Download `MindBox.apk`, enable "Install unknown apps" for your browser/file manager, then open the APK.
           files: MindBox.apk
           make_latest: true
+          fail_on_unmatched_files: true
