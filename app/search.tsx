@@ -4,14 +4,17 @@ import {
   TextInput,
   FlatList,
   Text,
+  TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
-import { useRouter, Stack } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme';
-import { Note } from '../src/data/types';
+import type { Note } from '../src/data/types';
 import { getDB } from '../src/state';
-import { SearchBar, SearchResultCard } from '../src/components';
+import { SearchBar, SearchResultCard, ScreenTransition } from '../src/components';
 
 interface SearchResultItem {
   note: Note;
@@ -20,6 +23,7 @@ interface SearchResultItem {
 
 export default function SearchScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResultItem[]>([]);
@@ -29,7 +33,7 @@ export default function SearchScreen() {
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   useEffect(() => {
-    const focusTimer = setTimeout(() => inputRef.current?.focus(), 250);
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 200);
     return () => {
       clearTimeout(focusTimer);
       if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -69,7 +73,7 @@ export default function SearchScreen() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       void doSearch(text);
-    }, 300);
+    }, 250);
   };
 
   const handleClear = () => {
@@ -80,48 +84,88 @@ export default function SearchScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <Stack.Screen options={{ title: 'Search', headerBackTitle: 'Home' }} />
-
-      <SearchBar
-        value={query}
-        onChangeText={handleChangeText}
-        onClear={handleClear}
-        inputRef={inputRef}
-      />
+    <ScreenTransition direction="vertical" style={{ backgroundColor: theme.background }}>
+      <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: theme.panel,
+            borderBottomColor: theme.border,
+            paddingTop: Math.max(10, insets.top + 6),
+          },
+        ]}
+      >
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          accessibilityLabel="Back"
+        >
+          <Feather name="chevron-left" size={24} color={theme.text} />
+        </TouchableOpacity>
+        <SearchBar
+          value={query}
+          onChangeText={handleChangeText}
+          onClear={handleClear}
+          inputRef={inputRef}
+          compact
+        />
+      </View>
 
       {searching && <ActivityIndicator style={styles.loader} color={theme.h2} />}
 
       {!searching && !hasSearched && (
         <View style={styles.empty}>
-          <Text style={[styles.emptyText, { color: theme.muted }]}>
+          <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
+            <Feather name="search" size={28} color={theme.h2} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
             Search your notes
+          </Text>
+          <Text style={[styles.emptySub, { color: theme.muted }]}>
+            Search checks note titles and content.
           </Text>
         </View>
       )}
 
       {!searching && hasSearched && results.length === 0 && (
         <View style={styles.empty}>
-          <Text style={[styles.emptyText, { color: theme.muted }]}>
-            No results found
+          <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
+            <Feather name="search" size={28} color={theme.h2} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            No results for "{query.trim()}"
+          </Text>
+          <Text style={[styles.emptySub, { color: theme.muted }]}>
+            Search checks note titles and content.
           </Text>
         </View>
       )}
 
-      <FlatList
-        data={results}
-        keyExtractor={(item) => item.note.id}
-        renderItem={({ item }) => (
-          <SearchResultCard
-            note={item.note}
-            query={query}
-            folderPath={item.folderPath}
-            onPress={() => router.push(`/note/${item.note.id}`)}
-          />
-        )}
-        contentContainerStyle={styles.list}
-      />
-    </View>
+      {!searching && hasSearched && results.length > 0 && (
+        <FlatList
+          data={results}
+          keyExtractor={(item) => item.note.id}
+          ListHeaderComponent={
+            <View style={styles.resultsHeader}>
+              <Text style={[styles.resultsLabel, { color: theme.muted }]}>
+                {results.length} RESULT{results.length === 1 ? '' : 'S'}
+              </Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <SearchResultCard
+              note={item.note}
+              query={query}
+              folderPath={item.folderPath}
+              onPress={() => router.push(`/note/${item.note.id}`)}
+            />
+          )}
+          contentContainerStyle={styles.list}
+        />
+      )}
+      </View>
+    </ScreenTransition>
   );
 }
 
@@ -129,18 +173,60 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingRight: 16,
+    paddingLeft: 4,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+  },
+  backBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   loader: {
-    marginTop: 20,
+    marginTop: 28,
   },
   empty: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 32,
+    paddingBottom: 60,
   },
-  emptyText: {
-    fontSize: 16,
+  emptyIconBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  emptySub: {
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  resultsHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  resultsLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.8,
   },
   list: {
-    paddingVertical: 8,
+    paddingBottom: 32,
   },
 });

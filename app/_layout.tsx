@@ -3,7 +3,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ThemeProvider, darkTheme, lightTheme } from '../src/theme';
+import { ThemeProvider, darkTheme, getThemeByMode } from '../src/theme';
 import { initializeDB, useSettingsStore } from '../src/state';
 
 export default function RootLayout() {
@@ -33,29 +33,26 @@ export default function RootLayout() {
     );
   }
 
-  const activeTheme = theme === 'light' ? lightTheme : darkTheme;
+  const activeTheme = getThemeByMode(theme);
 
   return (
     <SafeAreaProvider>
       <ThemeProvider mode={theme}>
-        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <StatusBar style={activeTheme.isDark ? 'light' : 'dark'} />
         <Stack
           screenOptions={{
-            headerStyle: { backgroundColor: activeTheme.panel },
-            headerTintColor: activeTheme.text,
-            headerShadowVisible: false,
+            headerShown: false,
             contentStyle: { backgroundColor: activeTheme.background },
-            animation: 'slide_from_right',
+            animation: 'ios_from_right',
+            animationDuration: 260,
+            gestureEnabled: true,
           }}
         >
-          <Stack.Screen name="index" options={{ title: 'MindBox' }} />
-          <Stack.Screen name="folder/[id]" options={{ title: 'Folder' }} />
-          <Stack.Screen
-            name="search"
-            options={{ title: 'Search', presentation: 'modal' }}
-          />
-          <Stack.Screen name="note/[id]/index" options={{ title: 'Reader' }} />
-          <Stack.Screen name="note/[id]/edit" options={{ title: 'Editor' }} />
+          <Stack.Screen name="index" />
+          <Stack.Screen name="folder/[id]" />
+          <Stack.Screen name="search" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="note/[id]/index" />
+          <Stack.Screen name="note/[id]/edit" />
         </Stack>
       </ThemeProvider>
     </SafeAreaProvider>

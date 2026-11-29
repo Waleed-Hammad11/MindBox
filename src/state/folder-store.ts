@@ -2,9 +2,15 @@ import { create } from 'zustand';
 import { Folder, Note } from '../data/types';
 import { getDB } from './db-provider';
 
+export interface FolderCounts {
+  folders: number;
+  notes: number;
+}
+
 interface FolderStoreState {
   folders: Folder[];
   notes: Note[];
+  folderCounts: Record<string, FolderCounts>;
   currentFolderId: string | null;
   breadcrumb: Folder[];
   loading: boolean;
@@ -23,6 +29,7 @@ interface FolderStoreState {
 export const useFolderStore = create<FolderStoreState>((set, get) => ({
   folders: [],
   notes: [],
+  folderCounts: {},
   currentFolderId: null,
   breadcrumb: [],
   loading: false,
@@ -36,7 +43,20 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
         db.getNotes(id),
         id ? db.getFolderPath(id) : Promise.resolve([]),
       ]);
-      set({ folders, notes, currentFolderId: id, breadcrumb, loading: false });
+
+      const countEntries = await Promise.all(
+        folders.map(async (f) => [f.id, await db.getFolderChildCounts(f.id)] as const),
+      );
+      const folderCounts = Object.fromEntries(countEntries);
+
+      set({
+        folders,
+        notes,
+        folderCounts,
+        currentFolderId: id,
+        breadcrumb,
+        loading: false,
+      });
     } catch {
       set({ loading: false });
     }

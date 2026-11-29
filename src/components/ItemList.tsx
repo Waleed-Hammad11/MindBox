@@ -1,57 +1,113 @@
 import React from 'react';
-import { FlatList, StyleSheet } from 'react-native';
-import { Folder, Note } from '../data/types';
+import { FlatList, View, Text, StyleSheet } from 'react-native';
+import { useTheme } from '../theme';
+import type { Folder, Note } from '../data/types';
+import type { FolderCounts } from '../state/folder-store';
 import { FolderCard } from './FolderCard';
 import { NoteCard } from './NoteCard';
 import { EmptyState } from './EmptyState';
 
 type ListItem =
-  | { type: 'folder'; data: Folder }
-  | { type: 'note'; data: Note };
+  | { type: 'section'; title: string; key: string }
+  | { type: 'folder'; data: Folder; key: string }
+  | { type: 'note'; data: Note; key: string };
 
 interface ItemListProps {
   folders: Folder[];
   notes: Note[];
+  folderCounts?: Record<string, FolderCounts>;
+  showSectionCounts?: boolean;
+  headerElement?: React.ReactElement | null;
   onFolderPress: (folder: Folder) => void;
   onNotePress: (note: Note) => void;
   onFolderLongPress: (folder: Folder) => void;
   onNoteLongPress: (note: Note) => void;
   refreshing?: boolean;
   onRefresh?: () => void;
-  emptyActionLabel?: string;
-  onEmptyAction?: () => void;
+  emptyTitle?: string;
+  emptySubtitle?: string;
+  emptyPrimaryLabel?: string;
+  onEmptyPrimaryAction?: () => void;
+  emptySecondaryLabel?: string;
+  onEmptySecondaryAction?: () => void;
 }
 
 export function ItemList({
   folders,
   notes,
+  folderCounts = {},
+  showSectionCounts = false,
+  headerElement = null,
   onFolderPress,
   onNotePress,
   onFolderLongPress,
   onNoteLongPress,
   refreshing,
   onRefresh,
-  emptyActionLabel,
-  onEmptyAction,
+  emptyTitle,
+  emptySubtitle,
+  emptyPrimaryLabel,
+  onEmptyPrimaryAction,
+  emptySecondaryLabel,
+  onEmptySecondaryAction,
 }: ItemListProps) {
-  const items: ListItem[] = [
-    ...folders.map((f) => ({ type: 'folder' as const, data: f })),
-    ...notes.map((n) => ({ type: 'note' as const, data: n })),
-  ];
+  const theme = useTheme();
 
-  if (items.length === 0) {
-    return <EmptyState actionLabel={emptyActionLabel} onAction={onEmptyAction} />;
+  if (folders.length === 0 && notes.length === 0) {
+    return (
+      <EmptyState
+        title={emptyTitle}
+        subtitle={emptySubtitle}
+        primaryLabel={emptyPrimaryLabel}
+        onPrimaryAction={onEmptyPrimaryAction}
+        secondaryLabel={emptySecondaryLabel}
+        onSecondaryAction={onEmptySecondaryAction}
+      />
+    );
+  }
+
+  const items: ListItem[] = [];
+  if (folders.length > 0) {
+    items.push({
+      type: 'section',
+      key: 'section-folders',
+      title: showSectionCounts ? `FOLDERS · ${folders.length}` : 'FOLDERS',
+    });
+    for (const f of folders) {
+      items.push({ type: 'folder', data: f, key: `folder-${f.id}` });
+    }
+  }
+  if (notes.length > 0) {
+    items.push({
+      type: 'section',
+      key: 'section-notes',
+      title: showSectionCounts ? `NOTES · ${notes.length}` : 'NOTES',
+    });
+    for (const n of notes) {
+      items.push({ type: 'note', data: n, key: `note-${n.id}` });
+    }
   }
 
   return (
     <FlatList
       data={items}
-      keyExtractor={(item) => `${item.type}-${item.data.id}`}
+      keyExtractor={(item) => item.key}
+      ListHeaderComponent={headerElement ?? undefined}
       renderItem={({ item }) => {
+        if (item.type === 'section') {
+          return (
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionText, { color: theme.muted }]}>
+                {item.title}
+              </Text>
+            </View>
+          );
+        }
         if (item.type === 'folder') {
           return (
             <FolderCard
               folder={item.data}
+              counts={folderCounts[item.data.id]}
               onPress={() => onFolderPress(item.data)}
               onLongPress={() => onFolderLongPress(item.data)}
             />
@@ -74,8 +130,17 @@ export function ItemList({
 
 const styles = StyleSheet.create({
   list: {
-    paddingVertical: 8,
     paddingBottom: 96,
     flexGrow: 1,
+  },
+  sectionHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  sectionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.8,
   },
 });

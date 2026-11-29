@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { TouchableOpacity, View, Text, Modal, StyleSheet } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
+import { IconBadge } from './IconBadge';
+import { AnimatedPressable } from './AnimatedPressable';
 
 interface FABProps {
   onNewFolder: () => void;
@@ -21,108 +24,150 @@ export function FAB({ onNewFolder, onNewMarkdownNote, onNewHtmlNote }: FABProps)
 
   return (
     <>
-      <TouchableOpacity
-        style={[
-          styles.fab,
-          { backgroundColor: theme.h2, bottom: 24 + insets.bottom },
-        ]}
-        onPress={() => setMenuOpen(true)}
-        activeOpacity={0.8}
-        accessibilityLabel="Create new folder or note"
+      <View
+        pointerEvents="box-none"
+        style={[styles.fabWrapper, { bottom: 24 + insets.bottom }]}
       >
-        <Text style={styles.fabText}>+</Text>
-      </TouchableOpacity>
+        <AnimatedPressable
+          style={[styles.fab, { backgroundColor: theme.h2 }]}
+          onPress={() => setMenuOpen(true)}
+          scaleTo={0.92}
+          accessibilityLabel="Create new folder or note"
+        >
+          <Feather name="plus" size={26} color="#fff" />
+        </AnimatedPressable>
+      </View>
 
       <Modal
         visible={menuOpen}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setMenuOpen(false)}
       >
-        <TouchableOpacity
-          style={[styles.overlay, { paddingBottom: 96 + insets.bottom }]}
-          activeOpacity={1}
-          onPress={() => setMenuOpen(false)}
-        >
-          <View style={[styles.menu, { backgroundColor: theme.surface }]}>
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => handleOption(onNewFolder)}
-            >
-              <Text style={styles.menuIcon}>📁</Text>
-              <Text style={[styles.menuText, { color: theme.text }]}>New Folder</Text>
-            </TouchableOpacity>
-            <View style={[styles.divider, { backgroundColor: theme.border }]} />
+        <View style={styles.overlay}>
+          <TouchableOpacity
+            style={styles.scrim}
+            activeOpacity={1}
+            onPress={() => setMenuOpen(false)}
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                paddingBottom: Math.max(16, insets.bottom),
+              },
+            ]}
+          >
+            <View style={styles.handleRow}>
+              <View style={[styles.handle, { backgroundColor: theme.border }]} />
+            </View>
+
             <TouchableOpacity
               style={styles.menuItem}
               onPress={() => handleOption(onNewMarkdownNote)}
+              activeOpacity={0.7}
             >
-              <Text style={styles.menuIcon}>📝</Text>
+              <IconBadge
+                name="file-text"
+                color={theme.h2}
+                backgroundColor={theme.mdIconBg}
+              />
               <Text style={[styles.menuText, { color: theme.text }]}>
-                New Markdown Note
+                New note
               </Text>
             </TouchableOpacity>
-            <View style={[styles.divider, { backgroundColor: theme.border }]} />
+
             <TouchableOpacity
               style={styles.menuItem}
               onPress={() => handleOption(onNewHtmlNote)}
+              activeOpacity={0.7}
             >
-              <Text style={styles.menuIcon}>🌐</Text>
-              <Text style={[styles.menuText, { color: theme.text }]}>New HTML Note</Text>
+              <IconBadge
+                name="code"
+                color={theme.h4}
+                backgroundColor={theme.htmlIconBg}
+              />
+              <Text style={[styles.menuText, { color: theme.text }]}>
+                New HTML note
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => handleOption(onNewFolder)}
+              activeOpacity={0.7}
+            >
+              <IconBadge
+                name="folder"
+                color={theme.h3}
+                backgroundColor="rgba(143, 195, 122, 0.14)"
+              />
+              <Text style={[styles.menuText, { color: theme.text }]}>
+                New folder
+              </Text>
             </TouchableOpacity>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  fab: {
+  fabWrapper: {
     position: 'absolute',
-    right: 24,
+    right: 20,
+    zIndex: 20,
+  },
+  fab: {
     width: 56,
     height: 56,
-    borderRadius: 28,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 6,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-  },
-  fabText: {
-    fontSize: 28,
-    color: '#fff',
-    fontWeight: '300',
-    marginTop: -2,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 6,
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    backgroundColor: 'rgba(0,0,0,0.48)',
     justifyContent: 'flex-end',
-    padding: 20,
   },
-  menu: {
-    borderRadius: 12,
-    overflow: 'hidden',
+  scrim: {
+    flex: 1,
+  },
+  sheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+  },
+  handleRow: {
+    alignItems: 'center',
+    paddingTop: 8,
+    paddingBottom: 10,
+  },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    minHeight: 52,
-  },
-  menuIcon: {
-    fontSize: 20,
-    marginRight: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    minHeight: 54,
+    gap: 14,
   },
   menuText: {
     fontSize: 16,
-  },
-  divider: {
-    height: 1,
-    marginHorizontal: 16,
+    fontWeight: '500',
   },
 });

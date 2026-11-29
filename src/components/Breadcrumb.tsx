@@ -1,7 +1,8 @@
 import React from 'react';
 import { ScrollView, TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme';
-import { Folder } from '../data/types';
+import type { Folder } from '../data/types';
 
 interface BreadcrumbProps {
   path: Folder[];
@@ -19,56 +20,64 @@ export function Breadcrumb({ path, onNavigate }: BreadcrumbProps) {
       contentContainerStyle={styles.content}
     >
       <TouchableOpacity onPress={() => onNavigate(null)} style={styles.segment}>
-        <Text style={[styles.text, { color: theme.h2 }]}>Home</Text>
+        <Text style={[styles.text, { color: theme.muted }]}>Home</Text>
       </TouchableOpacity>
-      {path.map((folder, i) => (
-        <View key={folder.id} style={styles.segmentRow}>
-          <Text style={[styles.separator, { color: theme.muted }]}> › </Text>
-          {i < path.length - 1 ? (
-            <TouchableOpacity
-              onPress={() => onNavigate(folder.id)}
-              style={styles.segment}
-            >
-              <Text style={[styles.text, { color: theme.h2 }]}>{folder.name}</Text>
-            </TouchableOpacity>
-          ) : (
-            <Text style={[styles.text, styles.current, { color: theme.text }]}>
-              {folder.name}
-            </Text>
-          )}
-        </View>
-      ))}
+      {path.map((folder, i) => {
+        const isLast = i === path.length - 1;
+        return (
+          <View key={folder.id} style={styles.segmentRow}>
+            <Feather
+              name="chevron-right"
+              size={14}
+              color={theme.muted}
+              style={styles.separator}
+            />
+            {!isLast ? (
+              <TouchableOpacity
+                onPress={() => onNavigate(folder.id)}
+                style={styles.segment}
+              >
+                <Text style={[styles.text, { color: theme.muted }]}>
+                  {folder.name}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={[styles.text, styles.current, { color: theme.text }]}>
+                {folder.name}
+              </Text>
+            )}
+          </View>
+        );
+      })}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    borderBottomWidth: 1,
-    maxHeight: 48,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    maxHeight: 44,
   },
   content: {
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 4,
   },
   segmentRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   segment: {
-    minHeight: 44,
-    minWidth: 44,
+    minHeight: 40,
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   text: {
-    fontSize: 14,
+    fontSize: 13.5,
   },
   current: {
     fontWeight: '600',
   },
   separator: {
-    fontSize: 14,
+    marginHorizontal: 6,
   },
 });

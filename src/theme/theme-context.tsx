@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo } from 'react';
-import { darkTheme, lightTheme, type Theme } from './colors';
+import { getThemeByMode, type Theme } from './colors';
 import type { ThemeMode } from '../data/types';
 
 interface ThemeContextValue {
@@ -8,7 +8,7 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: darkTheme,
+  theme: getThemeByMode('dark'),
   themeMode: 'dark',
 });
 
@@ -20,7 +20,7 @@ interface ThemeProviderProps {
 export function ThemeProvider({ mode = 'dark', children }: ThemeProviderProps) {
   const value = useMemo<ThemeContextValue>(
     () => ({
-      theme: mode === 'light' ? lightTheme : darkTheme,
+      theme: getThemeByMode(mode),
       themeMode: mode,
     }),
     [mode],

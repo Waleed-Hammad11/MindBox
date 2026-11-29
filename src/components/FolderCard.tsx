@@ -1,52 +1,77 @@
 import React from 'react';
-import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme';
-import { Folder } from '../data/types';
+import type { Folder } from '../data/types';
+import type { FolderCounts } from '../state/folder-store';
 import { formatRelativeDate } from '../utils/date';
+import { IconBadge } from './IconBadge';
+import { AnimatedPressable } from './AnimatedPressable';
 
 interface FolderCardProps {
   folder: Folder;
+  counts?: FolderCounts;
   onPress: () => void;
   onLongPress: () => void;
 }
 
-export function FolderCard({ folder, onPress, onLongPress }: FolderCardProps) {
+function buildSubtitle(folder: Folder, counts?: FolderCounts): string {
+  const parts: string[] = [];
+  if (counts) {
+    if (counts.folders > 0) {
+      parts.push(`${counts.folders} folder${counts.folders === 1 ? '' : 's'}`);
+    }
+    if (counts.notes > 0) {
+      parts.push(`${counts.notes} note${counts.notes === 1 ? '' : 's'}`);
+    }
+  }
+  parts.push(formatRelativeDate(folder.updatedAt));
+  return parts.join(' · ');
+}
+
+export function FolderCard({
+  folder,
+  counts,
+  onPress,
+  onLongPress,
+}: FolderCardProps) {
   const theme = useTheme();
+  const subtitle = buildSubtitle(folder, counts);
+
   return (
-    <TouchableOpacity
-      style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+    <AnimatedPressable
+      style={[styles.row, { borderBottomColor: theme.border }]}
       onPress={onPress}
       onLongPress={onLongPress}
-      activeOpacity={0.7}
+      scaleTo={0.985}
     >
-      <Text style={styles.icon}>📁</Text>
+      <IconBadge
+        name="folder"
+        color={theme.h4}
+        backgroundColor={theme.folderIconBg}
+      />
       <View style={styles.info}>
         <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
           {folder.name}
         </Text>
-        <Text style={[styles.date, { color: theme.muted }]}>
-          {formatRelativeDate(folder.updatedAt)}
+        <Text style={[styles.subtitle, { color: theme.muted }]} numberOfLines={1}>
+          {subtitle}
         </Text>
       </View>
-      <Text style={[styles.chevron, { color: theme.muted }]}>›</Text>
-    </TouchableOpacity>
+      <Feather name="chevron-right" size={18} color={theme.muted} />
+    </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    marginHorizontal: 16,
-    marginVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    minHeight: 52,
-  },
-  icon: {
-    fontSize: 22,
-    marginRight: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 62,
+    gap: 14,
   },
   info: {
     flex: 1,
@@ -55,13 +80,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  date: {
-    fontSize: 12,
+  subtitle: {
+    fontSize: 13,
     marginTop: 2,
-  },
-  chevron: {
-    fontSize: 24,
-    fontWeight: '300',
-    marginLeft: 8,
   },
 });

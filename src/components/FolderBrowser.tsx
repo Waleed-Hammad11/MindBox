@@ -20,18 +20,22 @@ type DialogState =
   | { type: 'rename'; item: Folder | Note; kind: 'folder' | 'note' }
   | { type: 'deleteFolder'; folder: Folder; message: string }
   | { type: 'deleteNote'; note: Note }
-  | { type: 'move'; id: string; kind: 'folder' | 'note' }
+  | { type: 'move'; id: string; title: string; kind: 'folder' | 'note' }
   | { type: 'menu'; item: Folder | Note; kind: 'folder' | 'note' };
 
 interface FolderBrowserProps {
   folderId: string | null;
   showBreadcrumb?: boolean;
+  showSectionCounts?: boolean;
+  listHeaderElement?: React.ReactElement | null;
   onBreadcrumbLoaded?: (breadcrumb: Folder[]) => void;
 }
 
 export function FolderBrowser({
   folderId,
   showBreadcrumb = false,
+  showSectionCounts = false,
+  listHeaderElement = null,
   onBreadcrumbLoaded,
 }: FolderBrowserProps) {
   const theme = useTheme();
@@ -39,6 +43,7 @@ export function FolderBrowser({
   const {
     folders,
     notes,
+    folderCounts,
     breadcrumb,
     loading,
     loadFolder,
@@ -73,11 +78,21 @@ export function FolderBrowser({
     const db = getDB();
     const subIds = await db.getSubfolderIds(folder.id);
     const allFolderIds = [folder.id, ...subIds];
-    const countsPerFolder = await Promise.all(
-      allFolderIds.map((fid) => db.getFolderChildCounts(fid)),
+
+    const notesArrays = await Promise.all(
+      allFolderIds.map((fid) => db.getNotes(fid)),
     );
+    const allNotes = notesArrays.flat();
+    const highlightsArrays = await Promise.all(
+      allNotes.map((n) => db.getHighlights(n.id)),
+    );
+
     const totalSubfolders = subIds.length;
-    const totalNotes = countsPerFolder.reduce((sum, c) => sum + c.notes, 0);
+    const totalNotes = allNotes.length;
+    const totalHighlights = highlightsArrays.reduce(
+      (sum, list) => sum + list.length,
+      0,
+    );
 
     const parts: string[] = [];
     if (totalSubfolders > 0) {
@@ -86,11 +101,14 @@ export function FolderBrowser({
     if (totalNotes > 0) {
       parts.push(`${totalNotes} note${totalNotes === 1 ? '' : 's'}`);
     }
+    if (totalHighlights > 0) {
+      parts.push(`${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`);
+    }
 
     const message =
       parts.length > 0
-        ? `This will also delete ${parts.join(' and ')} inside it.`
-        : 'This folder is empty.';
+        ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
+        : 'This folder is empty. This cannot be undone.';
 
     setDialog({ type: 'deleteFolder', folder, message });
   };
@@ -125,6 +143,9 @@ export function FolderBrowser({
       <ItemList
         folders={folders}
         notes={notes}
+        folderCounts={folderCounts}
+        showSectionCounts={showSectionCounts}
+        headerElement={listHeaderElement}
         onFolderPress={(folder) => router.push(`/folder/${folder.id}`)}
         onNotePress={(note) => router.push(`/note/${note.id}`)}
         onFolderLongPress={(folder) =>
@@ -137,8 +158,24 @@ export function FolderBrowser({
         onRefresh={() => {
           void loadFolder(folderId);
         }}
-        emptyActionLabel={folderId === null ? 'Load sample notes' : undefined}
-        onEmptyAction={folderId === null ? () => void handleLoadSampleData() : undefined}
+        emptyTitle={
+          folderId === null ? 'Your workspace is empty' : 'This folder is empty'
+        }
+        emptySubtitle={
+          folderId === null
+            ? 'Create a note or folder to start. Everything stays on this phone.'
+            : 'Add a subfolder or note using the + button below.'
+        }
+        emptyPrimaryLabel="New note"
+        onEmptyPrimaryAction={() =>
+          setDialog({ type: 'newNote', format: 'markdown' })
+        }
+        emptySecondaryLabel={
+          folderId === null ? 'Load sample notes' : undefined
+        }
+        onEmptySecondaryAction={
+          folderId === null ? () => void handleLoadSampleData() : undefined
+        }
       />
 
       <FAB
@@ -151,6 +188,7 @@ export function FolderBrowser({
         visible={dialog.type === 'newFolder'}
         title="New Folder"
         placeholder="Folder name"
+        submitLabel="Create"
         onSubmit={async (name) => {
           await createFolder(name);
           close();
@@ -166,6 +204,7 @@ export function FolderBrowser({
             : ''
         }
         placeholder="Note title"
+        submitLabel="Create"
         onSubmit={async (title) => {
           if (dialog.type === 'newNote') {
             const created = await createNote(title, dialog.format);
@@ -186,6 +225,7 @@ export function FolderBrowser({
               : (dialog.item as Note).title
             : ''
         }
+        submitLabel="Save"
         onSubmit={async (value) => {
           if (dialog.type === 'rename') {
             if (dialog.kind === 'folder') {
@@ -217,7 +257,7 @@ export function FolderBrowser({
       <ConfirmDialog
         visible={dialog.type === 'deleteNote'}
         title={dialog.type === 'deleteNote' ? `Delete "${dialog.note.title}"?` : ''}
-        message="This cannot be undone."
+        message="This permanently deletes this note and its highlights. This cannot be undone."
         onConfirm={async () => {
           if (dialog.type === 'deleteNote') {
             await deleteNote(dialog.note.id);
@@ -236,7 +276,7 @@ export function FolderBrowser({
             ? [
                 {
                   label: 'Rename',
-                  icon: '✏️',
+                  icon: 'edit-2',
                   onPress: () => {
                     if (dialog.type === 'menu') {
                       setDialog({
@@ -248,13 +288,18 @@ export function FolderBrowser({
                   },
                 },
                 {
-                  label: 'Move to...',
-                  icon: '📂',
+                  label: 'Move to folder',
+                  icon: 'folder',
                   onPress: () => {
                     if (dialog.type === 'menu') {
+                      const title =
+                        dialog.kind === 'folder'
+                          ? (dialog.item as Folder).name
+                          : (dialog.item as Note).title;
                       setDialog({
                         type: 'move',
                         id: dialog.item.id,
+                        title,
                         kind: dialog.kind,
                       });
                     }
@@ -262,7 +307,7 @@ export function FolderBrowser({
                 },
                 {
                   label: 'Delete',
-                  icon: '🗑️',
+                  icon: 'trash-2',
                   destructive: true,
                   onPress: () => {
                     if (dialog.type === 'menu') {
@@ -284,6 +329,7 @@ export function FolderBrowser({
 
       <MovePicker
         visible={dialog.type === 'move'}
+        itemTitle={dialog.type === 'move' ? dialog.title : undefined}
         excludeIds={
           dialog.type === 'move' && dialog.kind === 'folder' ? [dialog.id] : []
         }

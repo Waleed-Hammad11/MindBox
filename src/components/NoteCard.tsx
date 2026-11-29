@@ -1,8 +1,10 @@
 import React from 'react';
-import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { useTheme } from '../theme';
-import { Note } from '../data/types';
-import { formatRelativeDate } from '../utils/date';
+import type { Note } from '../data/types';
+import { formatEditedTime } from '../utils/date';
+import { IconBadge } from './IconBadge';
+import { AnimatedPressable } from './AnimatedPressable';
 
 interface NoteCardProps {
   note: Note;
@@ -12,75 +14,52 @@ interface NoteCardProps {
 
 export function NoteCard({ note, onPress, onLongPress }: NoteCardProps) {
   const theme = useTheme();
+  const isHtml = note.format === 'html';
+  const formatLabel = isHtml ? 'HTML' : 'Markdown';
+
   return (
-    <TouchableOpacity
-      style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+    <AnimatedPressable
+      style={[styles.row, { borderBottomColor: theme.border }]}
       onPress={onPress}
       onLongPress={onLongPress}
-      activeOpacity={0.7}
+      scaleTo={0.985}
     >
-      <Text style={styles.icon}>📝</Text>
+      <IconBadge
+        name={isHtml ? 'code' : 'file-text'}
+        color={isHtml ? theme.h4 : theme.h2}
+        backgroundColor={isHtml ? theme.htmlIconBg : theme.mdIconBg}
+      />
       <View style={styles.info}>
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
           {note.title}
         </Text>
-        <View style={styles.row}>
-          <View
-            style={[
-              styles.badge,
-              { backgroundColor: note.format === 'html' ? theme.h4 : theme.h3 },
-            ]}
-          >
-            <Text style={styles.badgeText}>{note.format === 'html' ? 'HTML' : 'MD'}</Text>
-          </View>
-          <Text style={[styles.date, { color: theme.muted }]}>
-            {formatRelativeDate(note.updatedAt)}
-          </Text>
-        </View>
+        <Text style={[styles.subtitle, { color: theme.muted }]} numberOfLines={1}>
+          {`${formatLabel} · ${formatEditedTime(note.updatedAt)}`}
+        </Text>
       </View>
-    </TouchableOpacity>
+    </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    marginHorizontal: 16,
-    marginVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    minHeight: 52,
-  },
-  icon: {
-    fontSize: 22,
-    marginRight: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 62,
+    gap: 14,
   },
   info: {
     flex: 1,
   },
   title: {
     fontSize: 16,
-    fontWeight: '500',
+    fontWeight: '600',
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-    gap: 8,
-  },
-  badge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  badgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#fff',
-  },
-  date: {
-    fontSize: 12,
+  subtitle: {
+    fontSize: 13,
+    marginTop: 2,
   },
 });

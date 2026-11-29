@@ -3,7 +3,7 @@ import { Platform, View, StyleSheet } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { Direction, Note } from '../data/types';
 import { useTheme } from '../theme';
-import { renderNoteToHTML } from './preview-fallback';
+import { renderNoteToHTML } from '../reader/template';
 
 interface EditorPreviewProps {
   note: Pick<Note, 'title' | 'format' | 'content'>;
@@ -15,7 +15,13 @@ export function EditorPreview({ note, fontSize, direction }: EditorPreviewProps)
   const theme = useTheme();
 
   const html = useMemo(
-    () => renderNoteToHTML(note, theme, { fontSize, direction }),
+    () =>
+      renderNoteToHTML(note, theme, {
+        fontSize,
+        direction,
+        includeScript: false,
+        includeHeaderStats: false,
+      }),
     [note, theme, fontSize, direction],
   );
 

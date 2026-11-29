@@ -1,7 +1,9 @@
 import React from 'react';
 import { ScrollView, TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme';
 import type { ToolbarAction } from './types';
+import type { FeatherIconName } from '../components/IconBadge';
 
 interface EditorToolbarProps {
   format: 'markdown' | 'html';
@@ -14,20 +16,21 @@ interface EditorToolbarProps {
 
 interface ToolbarButtonDef {
   action: ToolbarAction;
-  label: string;
+  label?: string;
+  icon?: FeatherIconName;
   accessibilityLabel: string;
 }
 
 const MARKDOWN_BUTTONS: ToolbarButtonDef[] = [
-  { action: 'heading', label: 'H', accessibilityLabel: 'Heading' },
+  { action: 'heading', label: 'H1', accessibilityLabel: 'Heading' },
   { action: 'bold', label: 'B', accessibilityLabel: 'Bold' },
   { action: 'italic', label: 'I', accessibilityLabel: 'Italic' },
   { action: 'code', label: '</>', accessibilityLabel: 'Inline code' },
   { action: 'quote', label: '“', accessibilityLabel: 'Quote' },
-  { action: 'bullet', label: '•', accessibilityLabel: 'Bullet list' },
+  { action: 'bullet', icon: 'list', accessibilityLabel: 'Bullet list' },
   { action: 'numbered', label: '1.', accessibilityLabel: 'Numbered list' },
-  { action: 'checkbox', label: '☑', accessibilityLabel: 'Checkbox' },
-  { action: 'link', label: '🔗', accessibilityLabel: 'Link' },
+  { action: 'checkbox', icon: 'check-square', accessibilityLabel: 'Checkbox' },
+  { action: 'link', icon: 'link-2', accessibilityLabel: 'Link' },
 ];
 
 export function EditorToolbar({
@@ -59,7 +62,7 @@ export function EditorToolbar({
           disabled={!canUndo}
           accessibilityLabel="Undo"
         >
-          <Text style={[styles.buttonText, { color: theme.text }]}>↶</Text>
+          <Feather name="rotate-ccw" size={17} color={theme.text} />
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -68,7 +71,7 @@ export function EditorToolbar({
           disabled={!canRedo}
           accessibilityLabel="Redo"
         >
-          <Text style={[styles.buttonText, { color: theme.text }]}>↷</Text>
+          <Feather name="rotate-cw" size={17} color={theme.text} />
         </TouchableOpacity>
 
         <View style={[styles.divider, { backgroundColor: theme.border }]} />
@@ -81,17 +84,21 @@ export function EditorToolbar({
               onPress={() => onAction(btn.action)}
               accessibilityLabel={btn.accessibilityLabel}
             >
-              <Text
-                style={[
-                  styles.buttonText,
-                  { color: theme.text },
-                  btn.action === 'bold' && styles.boldText,
-                  btn.action === 'italic' && styles.italicText,
-                  btn.action === 'code' && styles.monoText,
-                ]}
-              >
-                {btn.label}
-              </Text>
+              {btn.icon ? (
+                <Feather name={btn.icon} size={18} color={theme.text} />
+              ) : (
+                <Text
+                  style={[
+                    styles.buttonText,
+                    { color: theme.text },
+                    btn.action === 'bold' && styles.boldText,
+                    btn.action === 'italic' && styles.italicText,
+                    btn.action === 'code' && styles.monoText,
+                  ]}
+                >
+                  {btn.label}
+                </Text>
+              )}
             </TouchableOpacity>
           ))
         ) : (
@@ -108,12 +115,13 @@ export function EditorToolbar({
 
 const styles = StyleSheet.create({
   container: {
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     minHeight: 48,
   },
   scrollContent: {
     alignItems: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
+    gap: 2,
   },
   button: {
     minWidth: 44,
@@ -121,7 +129,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 8,
-    borderRadius: 6,
+    borderRadius: 8,
   },
   buttonText: {
     fontSize: 16,
@@ -132,17 +140,18 @@ const styles = StyleSheet.create({
   },
   italicText: {
     fontStyle: 'italic',
+    fontFamily: 'serif',
   },
   monoText: {
     fontFamily: 'monospace',
-    fontSize: 13,
+    fontSize: 13.5,
   },
   disabled: {
-    opacity: 0.35,
+    opacity: 0.32,
   },
   divider: {
     width: 1,
-    height: 24,
+    height: 22,
     marginHorizontal: 4,
   },
   htmlHint: {
@@ -151,7 +160,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   htmlHintText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
   },
 });

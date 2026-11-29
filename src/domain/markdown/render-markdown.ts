@@ -1,0 +1,141 @@
+import MarkdownIt from 'markdown-it';
+import type { Note } from '../../data/types';
+import { cleanHtml } from './sanitize';
+import {
+  extractMathFromMarkdown,
+  restoreMathPlaceholders,
+  renderMathInHtml,
+} from './math';
+import { enhanceCodeBlocks } from './highlight-code';
+
+const md = new MarkdownIt({
+  html: true,
+  linkify: true,
+  typographer: false,
+});
+
+const commentMd = new MarkdownIt({
+  html: false, // Escape raw HTML inside user comments for safety
+  linkify: true,
+  breaks: true,
+});
+
+function transformCallouts(html: string): string {
+  let out = html.replace(
+    /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!(note|tip)\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
+    '<div class="box"><p dir="auto">$2</p>$3</div>',
+  );
+  out = out.replace(
+    /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!gold\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
+    '<div class="gold"><p dir="auto">$1</p>$2</div>',
+  );
+  return out;
+}
+
+function transformInlineHighlights(html: string): string {
+  const preserved: string[] = [];
+  const masked = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/gi, (block) => {
+    const token = `__MINDBOX_HL_${preserved.length}__`;
+    preserved.push(block);
+    return token;
+  });
+
+  const transformed = masked.replace(
+    /==([^\n=][\s\S]*?[^\n=]|[^\n=])==/g,
+    '<mark class="md-hl" data-color="yellow">$1</mark>',
+  );
+
+  return transformed.replace(/__MINDBOX_HL_(\d+)__/g, (_m, idx: string) => {
+    return preserved[parseInt(idx, 10)] ?? '';
+  });
+}
+
+function transformTaskLists(html: string): string {
+  let out = html.replace(
+    /<li>\s*\[ \]\s*/g,
+    '<li class="task"><input type="checkbox" disabled /> ',
+  );
+  out = out.replace(
+    /<li>\s*\[[xX]\]\s*/g,
+    '<li class="task"><input type="checkbox" checked disabled /> ',
+  );
+  return out;
+}
+
+function wrapTables(html: string): string {
+  return html
+    .replace(/<table>/g, '<div class="table-wrap"><table>')
+    .replace(/<\/table>/g, '</table></div>');
+}
+
+function assignHeadingIdsAndAutoDir(html: string): string {
+  let headingIndex = 0;
+
+  let out = html.replace(
+    /<(h[1-3])(\s[^>]*)?>/gi,
+    (_match, tag: string, attrs = '') => {
+      let nextAttrs = attrs;
+      if (!/\bid=/i.test(nextAttrs)) {
+        nextAttrs += ` id="h-${headingIndex++}"`;
+      }
+      if (!/\bdir=/i.test(nextAttrs)) {
+        nextAttrs += ' dir="auto"';
+      }
+      return `<${tag.toLowerCase()}${nextAttrs}>`;
+    },
+  );
+
+  out = out.replace(
+    /<(p|li|blockquote|h[4-6]|th|td)(\s[^>]*)?>/gi,
+    (_match, tag: string, attrs = '') => {
+      if (/\bdir=/i.test(attrs)) return `<${tag.toLowerCase()}${attrs}>`;
+      return `<${tag.toLowerCase()}${attrs} dir="auto">`;
+    },
+  );
+
+  return out;
+}
+
+/**
+ * Renders either a Markdown or HTML note into sanitized, Reader-ready body HTML.
+ */
+export function renderNoteBody(
+  note: Pick<Note, 'format' | 'content'>,
+): string {
+  const source = note.content || '';
+  if (!source.trim()) return '';
+
+  if (note.format === 'html') {
+    const cleaned = cleanHtml(source);
+    const withMath = renderMathInHtml(cleaned);
+    const withCode = enhanceCodeBlocks(withMath);
+    const withTables = wrapTables(withCode);
+    return assignHeadingIdsAndAutoDir(withTables);
+  }
+
+  const { masked, renderedSegments } = extractMathFromMarkdown(source);
+  const rawHtml = md.render(masked);
+  const cleaned = cleanHtml(rawHtml);
+  const formatted = transformInlineHighlights(
+    transformTaskLists(transformCallouts(cleaned)),
+  );
+  const withCode = enhanceCodeBlocks(formatted);
+  const withMath = restoreMathPlaceholders(withCode, renderedSegments);
+  const withTables = wrapTables(withMath);
+  return assignHeadingIdsAndAutoDir(withTables);
+}
+
+/**
+ * Renders a comment string with escaped HTML, Markdown formatting, ==highlights==,
+ * code blocks, and LaTeX math ($...$, $$...$$, \(...\), \[...\]).
+ */
+export function renderCommentToHtml(comment: string): string {
+  if (!comment.trim()) return '';
+  const { masked, renderedSegments } = extractMathFromMarkdown(comment);
+  const rendered = commentMd.render(masked);
+  const withCallouts = transformCallouts(transformTaskLists(rendered));
+  const withHighlights = transformInlineHighlights(withCallouts);
+  const withCode = enhanceCodeBlocks(withHighlights);
+  const withMath = restoreMathPlaceholders(withCode, renderedSegments);
+  return wrapTables(withMath);
+}

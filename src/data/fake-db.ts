@@ -2,14 +2,56 @@ import { Folder, Note, Highlight, SettingKey } from './types';
 import { MindBoxDB } from './db-interface';
 import { generateId } from './utils';
 
+export interface FakeDBOptions {
+  storageKey?: string;
+}
+
+interface SerializedFakeDB {
+  folders: Folder[];
+  notes: Note[];
+  highlights: Highlight[];
+  settings: [SettingKey, string][];
+}
+
 export class FakeDB implements MindBoxDB {
   private folders = new Map<string, Folder>();
   private notes = new Map<string, Note>();
   private highlights = new Map<string, Highlight>();
   private settings = new Map<SettingKey, string>();
+  private readonly storageKey?: string;
+
+  constructor(options: FakeDBOptions = {}) {
+    this.storageKey = options.storageKey;
+  }
+
+  private persist(): void {
+    if (!this.storageKey || typeof localStorage === 'undefined') return;
+    try {
+      const payload: SerializedFakeDB = {
+        folders: Array.from(this.folders.values()),
+        notes: Array.from(this.notes.values()),
+        highlights: Array.from(this.highlights.values()),
+        settings: Array.from(this.settings.entries()),
+      };
+      localStorage.setItem(this.storageKey, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota or serialization errors
+    }
+  }
 
   async initialize(): Promise<void> {
-    // No-op for in-memory DB
+    if (!this.storageKey || typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(this.storageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<SerializedFakeDB>;
+      this.folders = new Map((parsed.folders ?? []).map((f) => [f.id, f]));
+      this.notes = new Map((parsed.notes ?? []).map((n) => [n.id, n]));
+      this.highlights = new Map((parsed.highlights ?? []).map((h) => [h.id, h]));
+      this.settings = new Map(parsed.settings ?? []);
+    } catch {
+      // Fall back to empty database if stored JSON is corrupted
+    }
   }
 
   // ── Folders ──────────────────────────────────────────────
@@ -34,6 +76,7 @@ export class FakeDB implements MindBoxDB {
       updatedAt: now,
     };
     this.folders.set(folder.id, folder);
+    this.persist();
     return folder;
   }
 
@@ -41,12 +84,14 @@ export class FakeDB implements MindBoxDB {
     const folder = this.folders.get(id);
     if (!folder) return;
     this.folders.set(id, { ...folder, name, updatedAt: Date.now() });
+    this.persist();
   }
 
   async moveFolder(id: string, newParentId: string | null): Promise<void> {
     const folder = this.folders.get(id);
     if (!folder) return;
     this.folders.set(id, { ...folder, parentId: newParentId, updatedAt: Date.now() });
+    this.persist();
   }
 
   async deleteFolder(id: string): Promise<void> {
@@ -70,6 +115,7 @@ export class FakeDB implements MindBoxDB {
       }
       this.folders.delete(folderId);
     }
+    this.persist();
   }
 
   async getFolderPath(id: string): Promise<Folder[]> {
@@ -141,6 +187,7 @@ export class FakeDB implements MindBoxDB {
       updatedAt: now,
     };
     this.notes.set(note.id, note);
+    this.persist();
     return note;
   }
 
@@ -151,6 +198,7 @@ export class FakeDB implements MindBoxDB {
     const note = this.notes.get(id);
     if (!note) return;
     this.notes.set(id, { ...note, ...updates, updatedAt: Date.now() });
+    this.persist();
   }
 
   async deleteNote(id: string): Promise<void> {
@@ -161,6 +209,7 @@ export class FakeDB implements MindBoxDB {
       }
     }
     this.notes.delete(id);
+    this.persist();
   }
 
   async searchNotes(query: string): Promise<Note[]> {
@@ -191,6 +240,7 @@ export class FakeDB implements MindBoxDB {
       createdAt: Date.now(),
     };
     this.highlights.set(highlight.id, highlight);
+    this.persist();
     return highlight;
   }
 
@@ -201,10 +251,12 @@ export class FakeDB implements MindBoxDB {
     const highlight = this.highlights.get(id);
     if (!highlight) return;
     this.highlights.set(id, { ...highlight, ...updates });
+    this.persist();
   }
 
   async deleteHighlight(id: string): Promise<void> {
     this.highlights.delete(id);
+    this.persist();
   }
 
   // ── Settings ─────────────────────────────────────────────
@@ -215,5 +267,6 @@ export class FakeDB implements MindBoxDB {
 
   async setSetting(key: SettingKey, value: string): Promise<void> {
     this.settings.set(key, value);
+    this.persist();
   }
 }

@@ -7,6 +7,7 @@ interface InputDialogProps {
   title: string;
   placeholder?: string;
   initialValue?: string;
+  submitLabel?: string;
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }
@@ -16,6 +17,7 @@ export function InputDialog({
   title,
   placeholder = '',
   initialValue = '',
+  submitLabel = 'Save',
   onSubmit,
   onCancel,
 }: InputDialogProps) {
@@ -34,7 +36,12 @@ export function InputDialog({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.overlay}>
-        <View style={[styles.dialog, { backgroundColor: theme.surface }]}>
+        <View
+          style={[
+            styles.dialog,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
           <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
           <TextInput
             style={[
@@ -42,7 +49,7 @@ export function InputDialog({
               {
                 color: theme.text,
                 borderColor: theme.border,
-                backgroundColor: theme.background,
+                backgroundColor: theme.inputBg,
               },
             ]}
             value={value}
@@ -54,8 +61,9 @@ export function InputDialog({
           />
           <View style={styles.buttons}>
             <TouchableOpacity
-              style={[styles.button, { borderColor: theme.border }]}
+              style={[styles.button, { backgroundColor: theme.panel2 }]}
               onPress={onCancel}
+              activeOpacity={0.75}
             >
               <Text style={[styles.buttonText, { color: theme.text }]}>Cancel</Text>
             </TouchableOpacity>
@@ -66,8 +74,9 @@ export function InputDialog({
               ]}
               onPress={handleSubmit}
               disabled={!trimmed}
+              activeOpacity={0.8}
             >
-              <Text style={[styles.buttonText, { color: '#fff' }]}>OK</Text>
+              <Text style={[styles.buttonText, { color: '#fff' }]}>{submitLabel}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -79,42 +88,39 @@ export function InputDialog({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
   dialog: {
     width: '100%',
-    maxWidth: 400,
-    borderRadius: 12,
+    maxWidth: 380,
+    borderRadius: 16,
+    borderWidth: 1,
     padding: 20,
   },
   title: {
     fontSize: 18,
     fontWeight: '700',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   input: {
     borderWidth: 1,
-    borderRadius: 8,
-    padding: 12,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 16,
-    marginBottom: 20,
+    marginBottom: 18,
   },
   buttons: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 12,
+    gap: 10,
   },
   button: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    minWidth: 80,
-    minHeight: 44,
+    flex: 1,
+    borderRadius: 12,
+    minHeight: 46,
     justifyContent: 'center',
     alignItems: 'center',
   },

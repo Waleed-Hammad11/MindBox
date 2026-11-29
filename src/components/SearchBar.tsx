@@ -1,5 +1,6 @@
 import React, { type ComponentRef } from 'react';
-import { View, TextInput, TouchableOpacity, Text, StyleSheet } from 'react-native';
+import { View, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme';
 
 interface SearchBarProps {
@@ -8,14 +9,16 @@ interface SearchBarProps {
   onClear: () => void;
   placeholder?: string;
   inputRef?: React.RefObject<ComponentRef<typeof TextInput> | null>;
+  compact?: boolean;
 }
 
 export function SearchBar({
   value,
   onChangeText,
   onClear,
-  placeholder = 'Search notes...',
+  placeholder = 'Search notes',
   inputRef,
+  compact = false,
 }: SearchBarProps) {
   const theme = useTheme();
 
@@ -23,10 +26,11 @@ export function SearchBar({
     <View
       style={[
         styles.container,
-        { backgroundColor: theme.surface, borderColor: theme.border },
+        compact && styles.compact,
+        { backgroundColor: theme.panel3, borderColor: theme.border },
       ]}
     >
-      <Text style={styles.icon}>🔍</Text>
+      <Feather name="search" size={17} color={theme.muted} style={styles.icon} />
       <TextInput
         ref={inputRef}
         style={[styles.input, { color: theme.text }]}
@@ -44,7 +48,7 @@ export function SearchBar({
           style={styles.clearBtn}
           accessibilityLabel="Clear search"
         >
-          <Text style={[styles.clearText, { color: theme.muted }]}>✕</Text>
+          <Feather name="x" size={17} color={theme.muted} />
         </TouchableOpacity>
       )}
     </View>
@@ -53,30 +57,29 @@ export function SearchBar({
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    margin: 16,
-    paddingHorizontal: 12,
-    borderRadius: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     borderWidth: 1,
     minHeight: 44,
   },
+  compact: {
+    margin: 0,
+  },
   icon: {
-    fontSize: 16,
-    marginRight: 8,
+    marginRight: 10,
   },
   input: {
     flex: 1,
-    fontSize: 16,
-    minHeight: 44,
+    fontSize: 15.5,
+    minHeight: 42,
   },
   clearBtn: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 36,
+    minHeight: 40,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  clearText: {
-    fontSize: 16,
   },
 });

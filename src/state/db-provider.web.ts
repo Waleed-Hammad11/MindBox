@@ -13,12 +13,14 @@ export function getDB(): MindBoxDB {
   return dbInstance;
 }
 
+const WEB_DB_STORAGE_KEY = 'mindbox_web_db_v1';
+
 /**
- * Creates and initializes the in-memory FakeDB singleton for Web preview.
+ * Creates and initializes the localStorage-backed FakeDB singleton for Web.
  */
 export async function initializeDB(): Promise<void> {
   if (dbInstance) return;
-  const db = new FakeDB();
+  const db = new FakeDB({ storageKey: WEB_DB_STORAGE_KEY });
   await db.initialize();
   dbInstance = db;
 }

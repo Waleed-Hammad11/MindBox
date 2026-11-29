@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { ThemeMode, Direction, SettingKey } from '../data/types';
+import { THEMES } from '../theme/colors';
 import { getDB } from './db-provider';
 
 interface SettingsStoreState {
@@ -24,6 +25,10 @@ async function saveSetting(key: SettingKey, value: string): Promise<void> {
   await db.setSetting(key, value);
 }
 
+function isThemeMode(val: string | null): val is ThemeMode {
+  return val !== null && val in THEMES;
+}
+
 export const useSettingsStore = create<SettingsStoreState>((set) => ({
   theme: 'dark',
   fontSize: 100,
@@ -38,9 +43,14 @@ export const useSettingsStore = create<SettingsStoreState>((set) => ({
     ]);
 
     set({
-      theme: themeVal === 'light' ? 'light' : 'dark',
-      fontSize: fontSizeVal ? Math.max(70, Math.min(200, parseInt(fontSizeVal, 10) || 100)) : 100,
-      direction: directionVal === 'rtl' || directionVal === 'ltr' ? directionVal : 'auto',
+      theme: isThemeMode(themeVal) ? themeVal : 'dark',
+      fontSize: fontSizeVal
+        ? Math.max(70, Math.min(220, parseInt(fontSizeVal, 10) || 100))
+        : 100,
+      direction:
+        directionVal === 'rtl' || directionVal === 'ltr'
+          ? directionVal
+          : 'auto',
       loaded: true,
     });
   },
@@ -51,7 +61,7 @@ export const useSettingsStore = create<SettingsStoreState>((set) => ({
   },
 
   setFontSize: async (size: number) => {
-    const clamped = Math.max(70, Math.min(200, size));
+    const clamped = Math.max(70, Math.min(220, size));
     set({ fontSize: clamped });
     await saveSetting('font_size', String(clamped));
   },

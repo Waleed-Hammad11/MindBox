@@ -1,7 +1,8 @@
 import React from 'react';
 import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { useTheme } from '../theme';
-import { Note } from '../data/types';
+import type { Note } from '../data/types';
+import { detectTextDirection } from '../editor/direction';
 
 interface SearchResultCardProps {
   note: Note;
@@ -40,9 +41,7 @@ function HighlightedText({
   const trimmed = query.trim();
   if (!trimmed) return <>{text}</>;
 
-  const lowerText = text.toLowerCase();
-  const lowerQuery = trimmed.toLowerCase();
-  const idx = lowerText.indexOf(lowerQuery);
+  const idx = text.toLowerCase().indexOf(trimmed.toLowerCase());
   if (idx === -1) return <>{text}</>;
 
   const before = text.slice(0, idx);
@@ -74,30 +73,35 @@ export function SearchResultCard({
 }: SearchResultCardProps) {
   const theme = useTheme();
   const snippet = extractSnippet(note.content, query);
+  const isRtl = detectTextDirection(note.title) === 'rtl';
+  const alignStyle = {
+    textAlign: (isRtl ? 'right' : 'left') as 'right' | 'left',
+    writingDirection: (isRtl ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+  };
 
   return (
     <TouchableOpacity
-      style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+      style={[styles.row, { borderBottomColor: theme.border }]}
       onPress={onPress}
-      activeOpacity={0.7}
+      activeOpacity={0.65}
     >
-      <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+      <Text style={[styles.title, alignStyle, { color: theme.text }]} numberOfLines={1}>
         <HighlightedText
           text={note.title}
           query={query}
-          highlightColor={theme.text}
+          highlightColor={theme.h4}
           highlightBg={theme.highlight.yellow}
         />
       </Text>
-      <Text style={[styles.path, { color: theme.h2 }]} numberOfLines={1}>
-        📁 {folderPath || 'Home'}
+      <Text style={[styles.path, { textAlign: alignStyle.textAlign, color: theme.h2 }]} numberOfLines={1}>
+        {folderPath ? `Home › ${folderPath}` : 'Home'}
       </Text>
       {snippet.length > 0 ? (
-        <Text style={[styles.snippet, { color: theme.muted }]} numberOfLines={2}>
+        <Text style={[styles.snippet, alignStyle, { color: theme.muted }]} numberOfLines={2}>
           <HighlightedText
             text={snippet}
             query={query}
-            highlightColor={theme.text}
+            highlightColor={theme.h4}
             highlightBg={theme.highlight.yellow}
           />
         </Text>
@@ -107,25 +111,23 @@ export function SearchResultCard({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    padding: 14,
-    marginHorizontal: 16,
-    marginVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    minHeight: 52,
+  row: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 60,
   },
   title: {
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 4,
   },
   path: {
-    fontSize: 12,
+    fontSize: 13,
     marginBottom: 4,
   },
   snippet: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
 });

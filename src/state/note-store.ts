@@ -5,6 +5,7 @@ import { getDB } from './db-provider';
 interface NoteStoreState {
   note: Note | null;
   isDirty: boolean;
+  notFound: boolean;
 
   loadNote: (id: string) => Promise<void>;
   updateContent: (content: string) => void;
@@ -14,6 +15,7 @@ interface NoteStoreState {
 }
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: Promise<void> | null = null;
 
 function clearDebounce(): void {
   if (debounceTimer !== null) {
@@ -29,16 +31,35 @@ function startDebounce(save: () => Promise<void>): void {
   }, 1000);
 }
 
+async function flushNoteToDb(note: Note): Promise<void> {
+  const db = getDB();
+  const op = db.updateNote(note.id, {
+    title: note.title,
+    content: note.content,
+  });
+  pendingSave = op;
+  try {
+    await op;
+  } finally {
+    if (pendingSave === op) {
+      pendingSave = null;
+    }
+  }
+}
+
 export const useNoteStore = create<NoteStoreState>((set, get) => ({
   note: null,
   isDirty: false,
+  notFound: false,
 
   loadNote: async (id: string) => {
-    // Clean up any previous note state
     get().cleanup();
+    if (pendingSave) {
+      await pendingSave;
+    }
     const db = getDB();
     const note = await db.getNote(id);
-    set({ note, isDirty: false });
+    set({ note, isDirty: false, notFound: note === null });
   },
 
   updateContent: (content: string) => {
@@ -59,8 +80,7 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
     const { note, isDirty } = get();
     if (!note || !isDirty) return;
     clearDebounce();
-    const db = getDB();
-    await db.updateNote(note.id, { title: note.title, content: note.content });
+    await flushNoteToDb(note);
     set({ isDirty: false });
   },
 
@@ -68,9 +88,8 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
     const { isDirty, note } = get();
     clearDebounce();
     if (isDirty && note) {
-      const db = getDB();
-      void db.updateNote(note.id, { title: note.title, content: note.content });
+      void flushNoteToDb(note);
     }
-    set({ note: null, isDirty: false });
+    set({ note: null, isDirty: false, notFound: false });
   },
 }));

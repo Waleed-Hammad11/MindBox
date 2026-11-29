@@ -29,5 +29,11 @@ export interface Highlight {
 
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
 export type SettingKey = 'theme' | 'font_size' | 'direction';
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode =
+  | 'dark'
+  | 'light'
+  | 'sepia'
+  | 'nord'
+  | 'dracula'
+  | 'solarized';
 export type Direction = 'auto' | 'rtl' | 'ltr';

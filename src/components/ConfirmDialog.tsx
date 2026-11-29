@@ -6,7 +6,9 @@ interface ConfirmDialogProps {
   visible: boolean;
   title: string;
   message: string;
+  linkPreview?: string;
   confirmLabel?: string;
+  confirmTone?: 'danger' | 'primary';
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -15,27 +17,43 @@ export function ConfirmDialog({
   visible,
   title,
   message,
+  linkPreview,
   confirmLabel = 'Delete',
+  confirmTone = 'danger',
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const theme = useTheme();
+  const confirmBg = confirmTone === 'primary' ? theme.h2 : theme.danger;
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.overlay}>
-        <View style={[styles.dialog, { backgroundColor: theme.surface }]}>
+        <View
+          style={[
+            styles.dialog,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
           <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
           <Text style={[styles.message, { color: theme.muted }]}>{message}</Text>
+          {linkPreview ? (
+            <Text style={[styles.linkPreview, { color: theme.h2 }]} numberOfLines={2}>
+              {linkPreview}
+            </Text>
+          ) : null}
           <View style={styles.buttons}>
             <TouchableOpacity
-              style={[styles.button, { borderColor: theme.border }]}
+              style={[styles.button, { backgroundColor: theme.panel2 }]}
               onPress={onCancel}
+              activeOpacity={0.75}
             >
               <Text style={[styles.buttonText, { color: theme.text }]}>Cancel</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.button, { backgroundColor: theme.danger }]}
+              style={[styles.button, { backgroundColor: confirmBg }]}
               onPress={onConfirm}
+              activeOpacity={0.8}
             >
               <Text style={[styles.buttonText, { color: '#fff' }]}>{confirmLabel}</Text>
             </TouchableOpacity>
@@ -49,15 +67,16 @@ export function ConfirmDialog({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
   dialog: {
     width: '100%',
-    maxWidth: 400,
-    borderRadius: 12,
+    maxWidth: 380,
+    borderRadius: 16,
+    borderWidth: 1,
     padding: 20,
   },
   title: {
@@ -68,21 +87,22 @@ const styles = StyleSheet.create({
   message: {
     fontSize: 14,
     lineHeight: 20,
-    marginBottom: 20,
+    marginBottom: 14,
+  },
+  linkPreview: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 18,
   },
   buttons: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 12,
+    gap: 10,
+    marginTop: 6,
   },
   button: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    minWidth: 80,
-    minHeight: 44,
+    flex: 1,
+    borderRadius: 12,
+    minHeight: 46,
     justifyContent: 'center',
     alignItems: 'center',
   },
