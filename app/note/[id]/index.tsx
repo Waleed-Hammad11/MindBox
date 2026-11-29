@@ -78,7 +78,7 @@ export default function ReaderScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, imported } = useLocalSearchParams<{ id: string; imported?: string }>();
 
   const { note, notFound, loadNote } = useNoteStore();
   const { moveItem, deleteNote } = useFolderStore();
@@ -125,6 +125,7 @@ export default function ReaderScreen() {
   const latestFontSizeRef = useRef(fontSize);
   const latestDirectionRef = useRef(direction);
   const initialHighlightsRef = useRef<Highlight[]>([]);
+  const shownImportToastRef = useRef(false);
   latestThemeRef.current = theme;
   latestFontSizeRef.current = fontSize;
   latestDirectionRef.current = direction;
@@ -173,6 +174,12 @@ export default function ReaderScreen() {
     () => matchHighlights(plainBodyText, highlights),
     [plainBodyText, highlights],
   );
+
+  useEffect(() => {
+    if (!note || imported !== '1' || shownImportToastRef.current) return;
+    shownImportToastRef.current = true;
+    showToast(`Imported "${note.title}"`);
+  }, [note, imported, showToast]);
 
   useEffect(() => {
     if (!note) return;

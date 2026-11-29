@@ -15,7 +15,8 @@ type Segment =
 
 function splitBlocks(src: string): Segment[] {
   const segments: Segment[] = [];
-  const blockRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g;
+  const blockRe =
+    /```([^\s`\n]*)\r?\n([\s\S]*?)```|\$\$([\s\S]+?)\$\$|\\\\?\[([\s\S]+?)\\\\?\]|(\\begin\{(?:align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\}[\s\S]+?\\end\{(?:align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\})/g;
   let last = 0;
   let match: RegExpExecArray | null;
 
@@ -27,10 +28,10 @@ function splitBlocks(src: string): Segment[] {
       segments.push({
         type: 'code',
         lang: match[1] || 'code',
-        content: match[2].replace(/\n$/, ''),
+        content: match[2].replace(/\r?\n$/, ''),
       });
     } else {
-      const expr = (match[3] ?? match[4] ?? '').trim();
+      const expr = (match[3] ?? match[4] ?? match[5] ?? '').trim();
       segments.push({ type: 'mathBlock', content: expr });
     }
     last = blockRe.lastIndex;
@@ -45,7 +46,7 @@ function splitBlocks(src: string): Segment[] {
 function InlineFormattedText({ text }: { text: string }) {
   const theme = useTheme();
   const tokenRe =
-    /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|\\\([^\n]+?\\\)|\$(?!\s)[^\n$]+?(?<!\s)\$)/g;
+    /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|\\\\?\([^\n]+?\\\\?\)|\$(?!\s)[^\n$]+?(?<!\s)\$)/g;
 
   const parts: React.ReactNode[] = [];
   let last = 0;
@@ -98,7 +99,11 @@ function InlineFormattedText({ text }: { text: string }) {
         </Text>,
       );
     } else {
-      const expr = tok.startsWith('\\(') ? tok.slice(2, -2) : tok.slice(1, -1);
+      const expr = tok.startsWith('\\\\(')
+        ? tok.slice(3, -3)
+        : tok.startsWith('\\(')
+          ? tok.slice(2, -2)
+          : tok.slice(1, -1);
       parts.push(
         <Text
           key={key++}
@@ -171,7 +176,8 @@ export function FormattedComment({ comment }: FormattedCommentProps) {
               const dir = detectTextDirection(line);
               const heading = line.match(/^(#{1,3})\s+(.+)$/);
               const quote = line.match(/^>\s+(.+)$/);
-              const bullet = line.match(/^[-*]\s+(.+)$/);
+              const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+              const numbered = line.match(/^\s*(\d+\.)\s+(.+)$/);
 
               const lineText = heading
                 ? heading[2]
@@ -179,7 +185,9 @@ export function FormattedComment({ comment }: FormattedCommentProps) {
                   ? quote[1]
                   : bullet
                     ? `• ${bullet[1]}`
-                    : line;
+                    : numbered
+                      ? `${numbered[1]} ${numbered[2]}`
+                      : line;
 
               return (
                 <Text

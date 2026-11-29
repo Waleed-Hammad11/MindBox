@@ -72,7 +72,82 @@ const GREEK_AND_SYMBOLS: Record<string, string> = {
   degree: '°',
   ldots: '…',
   cdots: '⋯',
+  vdots: '⋮',
+  ddots: '⋱',
+  implies: '⇒',
+  iff: '⇔',
+  mapsto: '↦',
+  propto: '∝',
+  perp: '⊥',
+  parallel: '∥',
+  angle: '∠',
+  triangle: '△',
+  emptyset: '∅',
+  varnothing: '∅',
+  square: '□',
+  langle: '⟨',
+  rangle: '⟩',
+  lfloor: '⌊',
+  rfloor: '⌋',
+  lceil: '⌈',
+  rceil: '⌉',
+  quad: '  ',
+  qquad: '    ',
 };
+
+const BLACKBOARD_SYMBOLS: Record<string, string> = {
+  R: 'ℝ',
+  N: 'ℕ',
+  Z: 'ℤ',
+  Q: 'ℚ',
+  C: 'ℂ',
+  P: 'ℙ',
+  E: '𝔼',
+};
+
+const MATH_OPERATORS = new Set([
+  'lim',
+  'max',
+  'min',
+  'sup',
+  'inf',
+  'log',
+  'ln',
+  'exp',
+  'sin',
+  'cos',
+  'tan',
+  'cot',
+  'sec',
+  'csc',
+  'arcsin',
+  'arccos',
+  'arctan',
+  'det',
+  'gcd',
+  'mod',
+  'arg',
+  'deg',
+  'dim',
+  'ker',
+  'Pr',
+]);
+
+const SUPPORTED_ENVS = new Set([
+  'align',
+  'align*',
+  'aligned',
+  'equation',
+  'equation*',
+  'gather',
+  'gather*',
+  'gathered',
+  'cases',
+  'matrix',
+  'pmatrix',
+  'bmatrix',
+  'vmatrix',
+]);
 
 function escapeHtml(text: string): string {
   return text
@@ -104,6 +179,101 @@ function readBracedGroup(
   return { content: src.slice(startIdx + 1), nextIdx: src.length };
 }
 
+function splitMatrixCells(row: string): string[] {
+  const cells: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < row.length; i++) {
+    const ch = row[i];
+    if (ch === '{') depth++;
+    else if (ch === '}' && depth > 0) depth--;
+    else if (ch === '&' && depth === 0 && row[i - 1] !== '\\') {
+      cells.push(row.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  cells.push(row.slice(start).trim());
+  return cells;
+}
+
+function splitEnvironmentRows(body: string): string[] {
+  const rows: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length - 1; i++) {
+    const ch = body[i];
+    if (ch === '{') depth++;
+    else if (ch === '}' && depth > 0) depth--;
+    else if (ch === '\\' && body[i + 1] === '\\' && depth === 0) {
+      rows.push(body.slice(start, i).trim());
+      i++;
+      start = i + 1;
+    }
+  }
+  const tail = body.slice(start).trim();
+  if (tail) rows.push(tail);
+  return rows;
+}
+
+function renderEnvironment(envName: string, body: string): string {
+  const rows = splitEnvironmentRows(body);
+
+  if (envName === 'cases') {
+    const rowHtml = rows
+      .map((row) => {
+        const cols = splitMatrixCells(row)
+          .map((cell) => `<span>${renderLatexExpr(cell)}</span>`)
+          .join('<span class="m-case-gap"> </span>');
+        return `<div class="m-row">${cols}</div>`;
+      })
+      .join('');
+    return `<span class="m-cases"><span class="m-brace">{</span><span class="m-rows">${rowHtml}</span></span>`;
+  }
+
+  if (
+    envName === 'matrix' ||
+    envName === 'pmatrix' ||
+    envName === 'bmatrix' ||
+    envName === 'vmatrix'
+  ) {
+    const leftDelim =
+      envName === 'pmatrix'
+        ? '('
+        : envName === 'bmatrix'
+          ? '['
+          : envName === 'vmatrix'
+            ? '|'
+            : '';
+    const rightDelim =
+      envName === 'pmatrix'
+        ? ')'
+        : envName === 'bmatrix'
+          ? ']'
+          : envName === 'vmatrix'
+            ? '|'
+            : '';
+    const rowHtml = rows
+      .map((row) => {
+        const cols = splitMatrixCells(row)
+          .map((cell) => `<span class="m-cell">${renderLatexExpr(cell)}</span>`)
+          .join('');
+        return `<div class="m-mrow">${cols}</div>`;
+      })
+      .join('');
+    return `<span class="m-matrix">${leftDelim ? `<span class="m-delim">${leftDelim}</span>` : ''}<span class="m-mgrid">${rowHtml}</span>${rightDelim ? `<span class="m-delim">${rightDelim}</span>` : ''}</span>`;
+  }
+
+  // align, equation, gather, etc.
+  return rows
+    .map((row) => {
+      const cleanedRow = splitMatrixCells(row)
+        .map((part) => renderLatexExpr(part))
+        .join(' ');
+      return `<div class="m-row">${cleanedRow}</div>`;
+    })
+    .join('');
+}
+
 /**
  * Converts a safe subset of LaTeX math expressions into semantic HTML spans
  * without external fonts or network requests.
@@ -124,12 +294,34 @@ export function renderLatexExpr(latex: string): string {
 
       if (!cmd) {
         const nextCh = latex[i + 1] ?? '\\';
-        out += nextCh === ' ' || nextCh === ',' || nextCh === ';' ? ' ' : escapeHtml(nextCh);
+        if (nextCh === '\\') {
+          out += '<br />';
+        } else if (nextCh === ' ' || nextCh === ',' || nextCh === ';' || nextCh === ':') {
+          out += ' ';
+        } else if (nextCh === '|') {
+          out += '∥';
+        } else {
+          out += escapeHtml(nextCh);
+        }
         i += 2;
         continue;
       }
 
-      if (cmd === 'frac') {
+      if (cmd === 'begin') {
+        while (latex[end] === ' ') end++;
+        const env = readBracedGroup(latex, end);
+        const envName = env.content.trim();
+        const endToken = `\\end{${envName}}`;
+        const closeIdx = latex.indexOf(endToken, env.nextIdx);
+        if (closeIdx !== -1 && SUPPORTED_ENVS.has(envName)) {
+          const innerBody = latex.slice(env.nextIdx, closeIdx);
+          out += renderEnvironment(envName, innerBody);
+          i = closeIdx + endToken.length;
+          continue;
+        }
+      }
+
+      if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
         while (latex[end] === ' ') end++;
         const num = readBracedGroup(latex, end);
         let denStart = num.nextIdx;
@@ -140,10 +332,30 @@ export function renderLatexExpr(latex: string): string {
         continue;
       }
 
+      if (cmd === 'binom') {
+        while (latex[end] === ' ') end++;
+        const top = readBracedGroup(latex, end);
+        let botStart = top.nextIdx;
+        while (latex[botStart] === ' ') botStart++;
+        const bot = readBracedGroup(latex, botStart);
+        out += `<span class="m-binom">(<span class="m-frac m-binom-inner"><span class="m-num-plain">${renderLatexExpr(top.content)}</span><span class="m-den-plain">${renderLatexExpr(bot.content)}</span></span>)</span>`;
+        i = bot.nextIdx;
+        continue;
+      }
+
       if (cmd === 'sqrt') {
         while (latex[end] === ' ') end++;
+        let indexHtml = '';
+        if (latex[end] === '[') {
+          const closeBracket = latex.indexOf(']', end + 1);
+          if (closeBracket !== -1) {
+            indexHtml = `<sup>${renderLatexExpr(latex.slice(end + 1, closeBracket))}</sup>`;
+            end = closeBracket + 1;
+            while (latex[end] === ' ') end++;
+          }
+        }
         const body = readBracedGroup(latex, end);
-        out += `<span class="m-sqrt">√<span class="m-rad">${renderLatexExpr(body.content)}</span></span>`;
+        out += `<span class="m-sqrt">${indexHtml}√<span class="m-rad">${renderLatexExpr(body.content)}</span></span>`;
         i = body.nextIdx;
         continue;
       }
@@ -156,7 +368,7 @@ export function renderLatexExpr(latex: string): string {
         continue;
       }
 
-      if (cmd === 'hat') {
+      if (cmd === 'hat' || cmd === 'widehat') {
         while (latex[end] === ' ') end++;
         const body = readBracedGroup(latex, end);
         out += `<span class="m-hat">${renderLatexExpr(body.content)}</span>`;
@@ -164,16 +376,58 @@ export function renderLatexExpr(latex: string): string {
         continue;
       }
 
-      if (cmd === 'text' || cmd === 'mathrm' || cmd === 'mathbf' || cmd === 'mathit') {
+      if (cmd === 'vec') {
         while (latex[end] === ' ') end++;
         const body = readBracedGroup(latex, end);
-        const cls = cmd === 'mathbf' ? 'm-bold' : 'm-text';
+        out += `<span class="m-vec">${renderLatexExpr(body.content)}⃗</span>`;
+        i = body.nextIdx;
+        continue;
+      }
+
+      if (cmd === 'dot' || cmd === 'ddot' || cmd === 'tilde') {
+        while (latex[end] === ' ') end++;
+        const body = readBracedGroup(latex, end);
+        const accent = cmd === 'dot' ? '̇' : cmd === 'ddot' ? '̈' : '̃';
+        out += `${renderLatexExpr(body.content)}${accent}`;
+        i = body.nextIdx;
+        continue;
+      }
+
+      if (cmd === 'mathbb') {
+        while (latex[end] === ' ') end++;
+        const body = readBracedGroup(latex, end);
+        const mapped = body.content
+          .split('')
+          .map((c) => BLACKBOARD_SYMBOLS[c] ?? escapeHtml(c))
+          .join('');
+        out += `<span class="m-bb">${mapped}</span>`;
+        i = body.nextIdx;
+        continue;
+      }
+
+      if (
+        cmd === 'text' ||
+        cmd === 'textrm' ||
+        cmd === 'mathrm' ||
+        cmd === 'mathbf' ||
+        cmd === 'boldsymbol' ||
+        cmd === 'mathit'
+      ) {
+        while (latex[end] === ' ') end++;
+        const body = readBracedGroup(latex, end);
+        const cls = cmd === 'mathbf' || cmd === 'boldsymbol' ? 'm-bold' : 'm-text';
         out += `<span class="${cls}">${escapeHtml(body.content)}</span>`;
         i = body.nextIdx;
         continue;
       }
 
-      if (cmd === 'left' || cmd === 'right') {
+      if (cmd === 'left' || cmd === 'right' || cmd === 'displaystyle') {
+        i = end;
+        continue;
+      }
+
+      if (MATH_OPERATORS.has(cmd)) {
+        out += `<span class="m-op">${escapeHtml(cmd)}</span>`;
         i = end;
         continue;
       }
@@ -216,13 +470,21 @@ export function renderLatexExpr(latex: string): string {
 export function renderLatexToPlainText(latex: string): string {
   const html = renderLatexExpr(latex);
   return html
-    .replace(/<span class="m-frac"><span class="m-num">([\s\S]*?)<\/span><span class="m-den">([\s\S]*?)<\/span><\/span>/g, '($1)/($2)')
+    .replace(
+      /<span class="m-frac"><span class="m-num">([\s\S]*?)<\/span><span class="m-den">([\s\S]*?)<\/span><\/span>/g,
+      '($1)/($2)',
+    )
+    .replace(/<span class="m-num-plain">([\s\S]*?)<\/span><span class="m-den-plain">([\s\S]*?)<\/span>/g, '$1, $2')
     .replace(/<sup>([\s\S]*?)<\/sup>/g, '^($1)')
     .replace(/<sub>([\s\S]*?)<\/sub>/g, '_($1)')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/div><div class="m-(?:row|mrow)">/g, '\n')
+    .replace(/<\/span><span class="m-cell">/g, '  ')
     .replace(/<[^>]+>/g, '')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
+    .replace(/&gt;/g, '>')
+    .trim();
 }
 
 function replaceMathDelimiters(
@@ -230,8 +492,13 @@ function replaceMathDelimiters(
   onBlock: (expr: string) => string,
   onInline: (expr: string) => string,
 ): string {
-  // Display math: $$...$$ and \[...\]
+  // Display math: $$...$$, \[...\], and \\[...\\]
   let out = input.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => {
+    const trimmed = expr.trim();
+    return trimmed ? onBlock(trimmed) : _m;
+  });
+
+  out = out.replace(/\\\\\[([\s\S]+?)\\\\\]/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onBlock(trimmed) : _m;
   });
@@ -241,18 +508,36 @@ function replaceMathDelimiters(
     return trimmed ? onBlock(trimmed) : _m;
   });
 
-  // Inline math: \(...\)
+  // Bare LaTeX display environments (\begin{align}...\end{align}, cases, matrix, equation)
+  out = out.replace(
+    /\\begin\{(align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\}([\s\S]+?)\\end\{\1\}/g,
+    (full) => onBlock(full.trim()),
+  );
+
+  // Inline math: \\(...\\) and \(...\)
+  out = out.replace(/\\\\\(([^\n]+?)\\\\\)/g, (_m, expr: string) => {
+    const trimmed = expr.trim();
+    return trimmed ? onInline(trimmed) : _m;
+  });
+
   out = out.replace(/\\\(([^\n]+?)\\\)/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onInline(trimmed) : _m;
   });
 
-  // Inline math: $...$ (avoid matching currency like $50 or $100)
+  // Inline math: $...$ (avoid matching currency like $50, $50/$100, or ($50, $100))
   out = out.replace(
     /(^|[^\\$])\$(?!\s)([^\n$]+?)(?<!\s)\$/g,
     (full, prefix: string, expr: string) => {
-      if (/^\d+(?:[.,]\d+)?$/.test(expr.trim())) return full;
-      return `${prefix}${onInline(expr.trim())}`;
+      const trimmed = expr.trim();
+      if (
+        /^\d+(?:[.,]\d+)?(?:[,;:/)\]]|\s+(?:and|or|to|per|USD|EUR|EGP)\b|$)/i.test(
+          trimmed,
+        )
+      ) {
+        return full;
+      }
+      return `${prefix}${onInline(trimmed)}`;
     },
   );
 
@@ -269,7 +554,7 @@ export function extractMathFromMarkdown(source: string): {
 } {
   const preservedCode: string[] = [];
   const codeMasked = source
-    .replace(/```[\s\S]*?```/g, (block) => {
+    .replace(/(```|~~~)[\s\S]*?\1/g, (block) => {
       const token = `@@MINDBOX_MDCODE_${preservedCode.length}@@`;
       preservedCode.push(block);
       return token;
@@ -317,6 +602,15 @@ export function restoreMathPlaceholders(
   });
 }
 
+function unescapeBasicEntities(text: string): string {
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
 /**
  * Replaces $$...$$, \[...\], \(...\), and $...$ math expressions in HTML while
  * preserving <code> and <pre> blocks untouched.
@@ -331,8 +625,8 @@ export function renderMathInHtml(html: string): string {
 
   const withMath = replaceMathDelimiters(
     masked,
-    (expr) => `<div class="math-block" dir="ltr">${renderLatexExpr(expr)}</div>`,
-    (expr) => `<span class="math-inline" dir="ltr">${renderLatexExpr(expr)}</span>`,
+    (expr) => `<div class="math-block" dir="ltr">${renderLatexExpr(unescapeBasicEntities(expr))}</div>`,
+    (expr) => `<span class="math-inline" dir="ltr">${renderLatexExpr(unescapeBasicEntities(expr))}</span>`,
   );
 
   return withMath.replace(/__MINDBOX_CODE_(\d+)__/g, (_m, idx: string) => {

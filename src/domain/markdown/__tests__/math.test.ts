@@ -34,4 +34,33 @@ describe('Offline LaTeX math renderer', () => {
     expect(commentHtml).toContain('class="m-frac"');
     expect(renderLatexToPlainText('\\frac{a}{b} + \\alpha')).toBe('(a)/(b) + α');
   });
+
+  it('renders LaTeX environments, advanced commands, double-escaped delimiters, and avoids currency collisions', () => {
+    const md = `
+\\begin{align}
+x &= \\frac{1}{2} \\\\
+y &= \\mathbb{R} \\ni \\vec{v}
+\\end{align}
+
+$$f(x) = \\begin{cases} x^2 & x \\ge 0 \\\\ -x & x < 0 \\end{cases}$$
+
+$$A = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$$
+
+Double escaped \\\\(Z\\\\) and $\\binom{n}{k} = \\lim_{x \\to 0} \\sin(x)$.
+Budget range is $500/$300 or ($50, $100).
+`;
+    const body = renderNoteBody({ format: 'markdown', content: md });
+    expect(body).toContain('class="m-row"');
+    expect(body).toContain('class="m-cases"');
+    expect(body).toContain('class="m-matrix"');
+    expect(body).toContain('ℝ');
+    expect(body).toContain('class="m-vec"');
+    expect(body).toContain('class="m-binom"');
+    expect(body).toContain('<span class="math-inline" dir="ltr">Z</span>');
+    expect(body).toContain('$500/$300');
+    expect(body).toContain('($50, $100)');
+
+    const htmlMath = renderMathInHtml('<p>Condition $x &lt; 5$ holds.</p>');
+    expect(htmlMath).toContain('<span class="math-inline" dir="ltr">x &lt; 5</span>');
+  });
 });

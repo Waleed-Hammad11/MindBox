@@ -46,4 +46,20 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(html).toContain('class="tok-type">ListNode<');
     expect(html).toContain('class="tok-comment">// pointer<');
   });
+
+  it('handles HTML tables with attributes, <pre> variants, C++ fences, and [!warning] callouts', () => {
+    const htmlNote = `<!DOCTYPE html><html><head><title>Hidden Title</title><style>body{color:red}</style></head><body><table class="data"><tr><th>H</th></tr><tr><td>D</td></tr></table><pre class="language-python">def f():\n  return 1</pre><svg><text>246810</text></svg></body></html>`;
+    const renderedHtml = renderNoteBody({ format: 'html', content: htmlNote });
+    expect(renderedHtml).not.toContain('Hidden Title');
+    expect(renderedHtml).not.toContain('246810');
+    expect(renderedHtml).toContain('<div class="table-wrap"><table class="data">');
+    expect(renderedHtml).toContain('class="code-lang">python<');
+    expect(renderedHtml).toContain('class="tok-keyword">def<');
+
+    const mdExtra = '> [!warning]\n> Watch out!\n\n```c++\nint main() { return 0; }\n```';
+    const renderedMd = renderNoteBody({ format: 'markdown', content: mdExtra });
+    expect(renderedMd).toContain('<div class="gold">');
+    expect(renderedMd).toContain('class="code-lang">c++<');
+    expect(renderedMd).toContain('class="tok-keyword">int<');
+  });
 });

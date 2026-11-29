@@ -1,9 +1,10 @@
-import React, { useCallback, useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, View, StyleSheet } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useTheme } from '../theme';
 import { useFolderStore, getDB } from '../state';
 import { Folder, Note } from '../data/types';
+import { pickAndImportFile } from '../data/file-import';
 import { loadSampleData } from '../data/sample-data';
 import { ItemList } from './ItemList';
 import { FAB } from './FAB';
@@ -12,6 +13,7 @@ import { InputDialog } from './InputDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ActionMenu } from './ActionMenu';
 import { MovePicker } from './MovePicker';
+import { Toast } from './Toast';
 
 type DialogState =
   | { type: 'none' }
@@ -57,6 +59,27 @@ export function FolderBrowser({
   } = useFolderStore();
 
   const [dialog, setDialog] = useState<DialogState>({ type: 'none' });
+  const [toast, setToast] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, actionLabel?: string, onAction?: () => void) => {
+      setToast({ message, actionLabel, onAction });
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+    },
+    [],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -117,6 +140,24 @@ export function FolderBrowser({
     const db = getDB();
     await loadSampleData(db);
     await loadFolder(folderId);
+  };
+
+  const handleImportFile = async () => {
+    try {
+      const db = getDB();
+      const result = await pickAndImportFile(db, folderId);
+      if (result.canceled) return;
+
+      await loadFolder(folderId);
+      const prefix = result.isLarge ? 'Imported large file' : 'Imported';
+      showToast(`${prefix}: ${result.fileName}`, 'Open', () => {
+        setToast(null);
+        router.push(`/note/${result.note.id}`);
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to import file.';
+      Alert.alert('Import failed', msg);
+    }
   };
 
   const handleBreadcrumbNav = (targetId: string | null) => {
@@ -182,6 +223,7 @@ export function FolderBrowser({
         onNewFolder={() => setDialog({ type: 'newFolder' })}
         onNewMarkdownNote={() => setDialog({ type: 'newNote', format: 'markdown' })}
         onNewHtmlNote={() => setDialog({ type: 'newNote', format: 'html' })}
+        onImportFile={() => void handleImportFile()}
       />
 
       <InputDialog
@@ -340,6 +382,13 @@ export function FolderBrowser({
           close();
         }}
         onCancel={close}
+      />
+
+      <Toast
+        visible={toast !== null}
+        message={toast?.message ?? ''}
+        actionLabel={toast?.actionLabel}
+        onAction={toast?.onAction}
       />
     </View>
   );

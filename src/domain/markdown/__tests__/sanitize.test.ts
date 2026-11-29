@@ -33,4 +33,18 @@ describe('HTML sanitizer (FR-21, FR-22, Section 10)', () => {
     expect(clean).toContain('<mark data-color="yellow">highlighted</mark>');
     expect(clean).toContain('<details><summary>More</summary>');
   });
+
+  it('strips head/svg text leaks while allowing offline base64 data images', () => {
+    const html = `
+      <head><title>DoNotLeak</title></head>
+      <svg><text>999888</text></svg>
+      <img src="https://evil.example/tracker.png" />
+      <img src="data:image/png;base64,iVBORw0KGgo=" alt="Offline diagram" />
+    `;
+    const clean = cleanHtml(html);
+    expect(clean).not.toContain('DoNotLeak');
+    expect(clean).not.toContain('999888');
+    expect(clean).not.toContain('evil.example');
+    expect(clean).toContain('data:image/png;base64,iVBORw0KGgo=');
+  });
 });

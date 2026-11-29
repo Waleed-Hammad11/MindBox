@@ -126,7 +126,7 @@ export function buildReaderScript(
   function applyDirection(dir) {
     var root = document.documentElement;
     root.setAttribute('dir', dir);
-    var blocks = document.querySelectorAll('main p, main li, main blockquote, main h1, main h2, main h3, main h4, main h5, main h6, main th, main td');
+    var blocks = document.querySelectorAll('main p, main li, main blockquote, main h1, main h2, main h3, main h4, main h5, main h6, main th, main td, main table');
     for (var i = 0; i < blocks.length; i++) {
       if (dir === 'auto') {
         blocks[i].setAttribute('dir', 'auto');

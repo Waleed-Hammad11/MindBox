@@ -1,12 +1,21 @@
 const KEYWORDS = new Set([
-  'abstract', 'as', 'async', 'await', 'break', 'case', 'catch', 'class',
-  'const', 'constructor', 'continue', 'default', 'def', 'delete', 'do',
-  'elif', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for',
-  'from', 'function', 'if', 'implements', 'import', 'in', 'instanceof',
-  'interface', 'let', 'new', 'null', 'of', 'package', 'pass', 'private',
-  'protected', 'public', 'raise', 'readonly', 'return', 'static', 'super',
-  'switch', 'this', 'throw', 'true', 'try', 'type', 'typeof', 'undefined',
-  'var', 'void', 'while', 'with', 'yield', 'None', 'True', 'False', 'self',
+  'abstract', 'and', 'as', 'async', 'await', 'bool', 'break', 'case', 'catch',
+  'char', 'class', 'const', 'constexpr', 'constructor', 'continue', 'def',
+  'default', 'defer', 'delete', 'do', 'double', 'elif', 'else', 'enum',
+  'except', 'export', 'extends', 'false', 'final', 'finally', 'float', 'fn',
+  'for', 'from', 'func', 'function', 'go', 'if', 'impl', 'implements',
+  'import', 'in', 'include', 'instanceof', 'int', 'interface', 'is', 'lambda',
+  'let', 'long', 'match', 'mut', 'namespace', 'new', 'nil', 'None', 'not',
+  'null', 'nullptr', 'of', 'or', 'override', 'package', 'pass', 'private',
+  'protected', 'pub', 'public', 'raise', 'readonly', 'return', 'select',
+  'self', 'short', 'sizeof', 'static', 'struct', 'super', 'switch',
+  'template', 'this', 'throw', 'throws', 'trait', 'true', 'True', 'False',
+  'try', 'type', 'typedef', 'typeof', 'typename', 'undefined', 'unsigned',
+  'use', 'using', 'val', 'var', 'virtual', 'void', 'volatile', 'where',
+  'while', 'with', 'yield',
+  'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET',
+  'DELETE', 'CREATE', 'TABLE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON',
+  'GROUP', 'BY', 'ORDER', 'LIMIT', 'AS', 'AND', 'OR', 'NOT', 'NULL',
 ]);
 
 function escapeHtml(text: string): string {
@@ -18,18 +27,28 @@ function escapeHtml(text: string): string {
 
 function unescapeBasicHtml(text: string): string {
   return text
+    .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) =>
+      String.fromCodePoint(parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_m, dec: string) =>
+      String.fromCodePoint(parseInt(dec, 10)),
+    )
     .replace(/&amp;/g, '&');
 }
 
 const TOKEN_RE =
-  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][A-Za-z0-9_$]*\b)/g;
+  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][A-Za-z0-9_$]*\b)/g;
 
 export function highlightCodeText(rawCode: string, lang = ''): string {
-  const isHashCommentLang = /^(py|python|sh|bash|zsh|yaml|yml)$/i.test(lang);
+  const isHashCommentLang = /^(py|python|sh|bash|zsh|yaml|yml|rb|ruby|r|pl|perl|toml|conf|ini)$/i.test(
+    lang,
+  );
+  const isDashCommentLang = /^(sql|lua|hs|haskell)$/i.test(lang);
   let result = '';
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -45,7 +64,8 @@ export function highlightCodeText(rawCode: string, lang = ''): string {
     if (
       token.startsWith('//') ||
       token.startsWith('/*') ||
-      (token.startsWith('#') && isHashCommentLang)
+      (token.startsWith('#') && isHashCommentLang) ||
+      (token.startsWith('--') && isDashCommentLang)
     ) {
       result += `<span class="tok-comment">${escaped}</span>`;
     } else if (
@@ -73,20 +93,48 @@ export function highlightCodeText(rawCode: string, lang = ''): string {
   return result;
 }
 
+function wrapCodeBlock(cleanLang: string, innerHtml: string): string {
+  const rawCode = unescapeBasicHtml(innerHtml.replace(/<[^>]+>/g, '')).replace(
+    /\n$/,
+    '',
+  );
+  const highlighted = highlightCodeText(rawCode, cleanLang);
+  const label = cleanLang || 'code';
+  return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button type="button" class="code-copy-btn" data-copy-code="1">Copy</button></div><pre><code>${highlighted}</code></pre></div>`;
+}
+
 /**
- * Enhances <pre><code>...</code></pre> blocks with syntax highlighting and
- * a compact header bar displaying language + Copy button.
+ * Enhances <pre><code>...</code></pre> and standalone <pre>...</pre> blocks
+ * with syntax highlighting and a compact header bar displaying language + Copy button.
  */
 export function enhanceCodeBlocks(html: string): string {
-  return html.replace(
-    /<pre><code(?:\s+class="language-([a-zA-Z0-9_-]+)")?>([\s\S]*?)<\/code><\/pre>/gi,
-    (_full, lang: string | undefined, innerHtml: string) => {
-      const cleanLang = (lang ?? '').trim();
-      const rawCode = unescapeBasicHtml(innerHtml.replace(/<[^>]+>/g, '')).replace(/\n$/, '');
-      const highlighted = highlightCodeText(rawCode, cleanLang);
-      const label = cleanLang || 'code';
-
-      return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button type="button" class="code-copy-btn" data-copy-code="1">Copy</button></div><pre><code>${highlighted}</code></pre></div>`;
+  const wrapped: string[] = [];
+  const withCodeTag = html.replace(
+    /<pre(?:\s+([^>]*))?>\s*<code(?:\s+([^>]*))?>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    (_full, preAttrs: string | undefined, codeAttrs: string | undefined, innerHtml: string) => {
+      const langMatch = `${codeAttrs ?? ''} ${preAttrs ?? ''}`.match(
+        /language-([^\s"']+)/i,
+      );
+      const cleanLang = (langMatch?.[1] ?? '').trim();
+      const idx = wrapped.length;
+      wrapped.push(wrapCodeBlock(cleanLang, innerHtml));
+      return `@@MINDBOX_CODEBLOCK_${idx}@@`;
     },
+  );
+
+  const withPlainPre = withCodeTag.replace(
+    /<pre(?:\s+([^>]*))?>([\s\S]*?)<\/pre>/gi,
+    (_full, preAttrs: string | undefined, innerHtml: string) => {
+      const langMatch = (preAttrs ?? '').match(/language-([^\s"']+)/i);
+      const cleanLang = (langMatch?.[1] ?? '').trim();
+      const idx = wrapped.length;
+      wrapped.push(wrapCodeBlock(cleanLang, innerHtml));
+      return `@@MINDBOX_CODEBLOCK_${idx}@@`;
+    },
+  );
+
+  return withPlainPre.replace(
+    /@@MINDBOX_CODEBLOCK_(\d+)@@/g,
+    (_m, idx: string) => wrapped[parseInt(idx, 10)] ?? '',
   );
 }

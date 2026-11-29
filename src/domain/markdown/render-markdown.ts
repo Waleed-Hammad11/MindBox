@@ -22,12 +22,18 @@ const commentMd = new MarkdownIt({
 
 function transformCallouts(html: string): string {
   let out = html.replace(
-    /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!(note|tip)\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
-    '<div class="box"><p dir="auto">$2</p>$3</div>',
+    /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!(note|tip|info)\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
+    (_m, _kind: string, firstPara: string, rest: string) => {
+      const pHtml = firstPara.trim() ? `<p dir="auto">${firstPara}</p>` : '';
+      return `<div class="box">${pHtml}${rest}</div>`;
+    },
   );
   out = out.replace(
-    /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!gold\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
-    '<div class="gold"><p dir="auto">$1</p>$2</div>',
+    /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!(gold|warning|important|caution)\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
+    (_m, _kind: string, firstPara: string, rest: string) => {
+      const pHtml = firstPara.trim() ? `<p dir="auto">${firstPara}</p>` : '';
+      return `<div class="gold">${pHtml}${rest}</div>`;
+    },
   );
   return out;
 }
@@ -64,8 +70,8 @@ function transformTaskLists(html: string): string {
 
 function wrapTables(html: string): string {
   return html
-    .replace(/<table>/g, '<div class="table-wrap"><table>')
-    .replace(/<\/table>/g, '</table></div>');
+    .replace(/<table(\b[^>]*)>/gi, '<div class="table-wrap"><table$1>')
+    .replace(/<\/table>/gi, '</table></div>');
 }
 
 function assignHeadingIdsAndAutoDir(html: string): string {

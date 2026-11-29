@@ -108,7 +108,7 @@ export function renderNoteToHTML(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
   <style>
     :root {
 ${rootVarsCss}
@@ -184,10 +184,11 @@ ${rootVarsCss}
     h2 { color: var(--h2); font-size: 1.24em; font-weight: 700; margin-top: 1.15em; margin-bottom: 0.35em; }
     h3 { color: var(--h3); font-size: 1.06em; font-weight: 700; margin-top: 1em; margin-bottom: 0.3em; }
     h4 { color: var(--h4); font-size: 0.96em; font-weight: 700; margin-top: 0.9em; margin-bottom: 0.25em; }
-    p { margin: 0.55em 0; }
+    p { margin: 0.55em 0; overflow-wrap: anywhere; }
     a { color: var(--h2); text-decoration: underline; word-break: break-word; }
     ul, ol { padding-inline-start: 22px; margin: 0.5em 0; }
-    li { margin: 0.2em 0; }
+    ul ul, ol ul, ul ol, ol ol { margin: 0.25em 0; }
+    li { margin: 0.2em 0; overflow-wrap: anywhere; }
     li::marker { color: var(--h1); }
     li.task { list-style: none; margin-inline-start: -18px; }
     blockquote {
@@ -196,6 +197,12 @@ ${rootVarsCss}
       border-inline-start: 3px solid var(--h2);
       background: var(--panel);
       border-radius: 8px;
+      overflow-wrap: anywhere;
+    }
+    blockquote blockquote {
+      margin: 8px 0 4px;
+      background: var(--panel2);
+      border-inline-start-color: var(--h3);
     }
     .box {
       background: var(--callout);
@@ -279,10 +286,11 @@ ${rootVarsCss}
       -webkit-overflow-scrolling: touch;
     }
     table { border-collapse: collapse; width: 100%; min-width: 280px; }
-    th, td { border-bottom: 1px solid var(--border); padding: 10px 12px; text-align: start; font-size: 0.92em; }
+    th, td { border-bottom: 1px solid var(--border); padding: 10px 12px; text-align: start; font-size: 0.92em; overflow-wrap: anywhere; }
     tr:last-child td { border-bottom: none; }
     th { background: var(--panel); font-weight: 700; }
     hr { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
+    img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 10px auto; }
     details { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
     summary { cursor: pointer; font-weight: 600; }
     .empty { color: var(--muted); font-style: italic; }
@@ -356,6 +364,21 @@ ${rootVarsCss}
     .m-bar { border-top: 1px solid currentColor; padding-top: 1px; }
     .m-hat { text-decoration: overline; }
     .m-text { font-family: inherit; }
+    .m-bold, .m-bb { font-weight: 700; }
+    .m-op { font-style: normal; margin: 0 2px; }
+    .m-row { line-height: 1.5; }
+    .m-cases { display: inline-flex; align-items: center; gap: 6px; text-align: start; }
+    .m-brace { font-size: 1.9em; line-height: 1; font-weight: 300; }
+    .m-rows { display: inline-flex; flex-direction: column; gap: 2px; }
+    .m-case-gap { display: inline-block; width: 14px; }
+    .m-matrix { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+    .m-delim { font-size: 1.7em; line-height: 1; font-weight: 300; }
+    .m-mgrid { display: inline-flex; flex-direction: column; gap: 3px; }
+    .m-mrow { display: flex; justify-content: center; gap: 12px; }
+    .m-cell { min-width: 14px; text-align: center; }
+    .m-binom { display: inline-flex; align-items: center; }
+    .m-binom-inner { margin: 0 1px; }
+    .m-num-plain, .m-den-plain { padding: 0 2px; }
 
     @media print {
       * {

@@ -10,9 +10,15 @@ interface FABProps {
   onNewFolder: () => void;
   onNewMarkdownNote: () => void;
   onNewHtmlNote: () => void;
+  onImportFile?: () => void;
 }
 
-export function FAB({ onNewFolder, onNewMarkdownNote, onNewHtmlNote }: FABProps) {
+export function FAB({
+  onNewFolder,
+  onNewMarkdownNote,
+  onNewHtmlNote,
+  onImportFile,
+}: FABProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -108,6 +114,23 @@ export function FAB({ onNewFolder, onNewMarkdownNote, onNewHtmlNote }: FABProps)
                 New folder
               </Text>
             </TouchableOpacity>
+
+            {onImportFile ? (
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => handleOption(onImportFile)}
+                activeOpacity={0.7}
+              >
+                <IconBadge
+                  name="download"
+                  color={theme.h1}
+                  backgroundColor="rgba(196, 167, 231, 0.14)"
+                />
+                <Text style={[styles.menuText, { color: theme.text }]}>
+                  Import .md / .html file
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
       </Modal>

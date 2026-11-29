@@ -3,21 +3,68 @@
     "name": "MindBox",
     "slug": "MindBox",
     "scheme": "mindbox",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "plugins": [
       "expo-router",
       "expo-sqlite",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-document-picker",
+      "./plugins/withMindBoxShareIntent"
     ],
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "package": "com.mindbox.app",
-      "versionCode": 1,
+      "versionCode": 2,
+      "intentFilters": [
+        {
+          "action": "SEND",
+          "category": ["DEFAULT"],
+          "data": [
+            { "mimeType": "text/markdown" },
+            { "mimeType": "text/x-markdown" },
+            { "mimeType": "text/html" },
+            { "mimeType": "application/xhtml+xml" },
+            { "mimeType": "text/plain" },
+            { "mimeType": "application/octet-stream" }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT", "BROWSABLE"],
+          "data": [
+            { "scheme": "content" },
+            { "scheme": "file" },
+            { "mimeType": "text/markdown" },
+            { "mimeType": "text/x-markdown" },
+            { "mimeType": "text/html" },
+            { "mimeType": "application/xhtml+xml" },
+            { "mimeType": "text/plain" }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT", "BROWSABLE"],
+          "data": [
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.md" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.md" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.markdown" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.html" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.html" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.htm" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.md" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.md" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.markdown" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.html" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.html" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.htm" }
+          ]
+        }
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0d1117",
         "foregroundImage": "./assets/android-icon-foreground.png",
