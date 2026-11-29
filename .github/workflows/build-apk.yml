@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   workflow_dispatch:
 
 permissions:
@@ -32,7 +35,7 @@ jobs:
       - name: Check Android SDK environment
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -la "$ANDROID_HOME" || true
+          ls -la "$ANDROID_HOME/build-tools" || true
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
       - name: Install dependencies
@@ -46,14 +49,49 @@ jobs:
       - name: Generate Android project
         run: npx expo prebuild --platform android --non-interactive
 
-      - name: Build release APK
+      - name: Build release APK (ARM64 + ARMv7)
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon
 
-      - name: Prepare APK file
-        run: cp android/app/build/outputs/apk/release/app-release.apk MindBox.apk
+      - name: Align and sign APK with Release Keystore (v1 + v2 + v3)
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS"
+
+          keytool -genkeypair -v \
+            -keystore mindbox-release.jks \
+            -storepass mindbox1234 \
+            -keypass mindbox1234 \
+            -alias mindbox \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=MindBox, OU=Mobile, O=MindBox, L=Cairo, S=Cairo, C=EG"
+
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 \
+            android/app/build/outputs/apk/release/app-release.apk \
+            MindBox-aligned.apk \
+          || "$BUILD_TOOLS/zipalign" -p -f 4 \
+            android/app/build/outputs/apk/release/app-release.apk \
+            MindBox-aligned.apk
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks mindbox-release.jks \
+            --ks-pass pass:mindbox1234 \
+            --key-pass pass:mindbox1234 \
+            --ks-key-alias mindbox \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out MindBox.apk \
+            MindBox-aligned.apk
+
+      - name: Verify signed APK and inspect icon/badging
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs MindBox.apk
+          "$BUILD_TOOLS/aapt2" dump badging MindBox.apk | head -n 30
+          ls -lh MindBox.apk
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -67,6 +105,6 @@ jobs:
         with:
           tag_name: latest-apk
           name: MindBox Latest Android APK
-          body: Automated Android APK build from `main` (${{ github.sha }}).
+          body: Signed Android APK build (`v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) from `main` (${{ github.sha }}).
           files: MindBox.apk
           make_latest: true
