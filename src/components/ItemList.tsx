@@ -1,27 +1,34 @@
-import React from 'react';
-import { FlatList, View, Text, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { FlatList, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useTheme } from '../theme';
-import type { Folder, Note } from '../data/types';
+import type { Folder, FolderFile, Note } from '../data/types';
 import type { FolderCounts } from '../state/folder-store';
 import { FolderCard } from './FolderCard';
 import { NoteCard } from './NoteCard';
+import { FileCard } from './FileCard';
 import { EmptyState } from './EmptyState';
+
+type FilterTab = 'all' | 'notes' | 'files';
 
 type ListItem =
   | { type: 'section'; title: string; key: string }
   | { type: 'folder'; data: Folder; key: string }
-  | { type: 'note'; data: Note; key: string };
+  | { type: 'note'; data: Note; key: string }
+  | { type: 'file'; data: FolderFile; key: string };
 
 interface ItemListProps {
   folders: Folder[];
   notes: Note[];
+  files?: FolderFile[];
   folderCounts?: Record<string, FolderCounts>;
   showSectionCounts?: boolean;
   headerElement?: React.ReactElement | null;
   onFolderPress: (folder: Folder) => void;
   onNotePress: (note: Note) => void;
+  onFilePress?: (file: FolderFile) => void;
   onFolderLongPress: (folder: Folder) => void;
   onNoteLongPress: (note: Note) => void;
+  onFileLongPress?: (file: FolderFile) => void;
   refreshing?: boolean;
   onRefresh?: () => void;
   emptyTitle?: string;
@@ -35,13 +42,16 @@ interface ItemListProps {
 export function ItemList({
   folders,
   notes,
+  files = [],
   folderCounts = {},
   showSectionCounts = false,
   headerElement = null,
   onFolderPress,
   onNotePress,
+  onFilePress,
   onFolderLongPress,
   onNoteLongPress,
+  onFileLongPress,
   refreshing,
   onRefresh,
   emptyTitle,
@@ -52,8 +62,9 @@ export function ItemList({
   onEmptySecondaryAction,
 }: ItemListProps) {
   const theme = useTheme();
+  const [filter, setFilter] = useState<FilterTab>('all');
 
-  if (folders.length === 0 && notes.length === 0) {
+  if (folders.length === 0 && notes.length === 0 && files.length === 0) {
     return (
       <EmptyState
         title={emptyTitle}
@@ -66,33 +77,90 @@ export function ItemList({
     );
   }
 
+  const showFilterChips = files.length > 0 || notes.length > 0;
+  const visibleFolders = filter === 'all' ? folders : [];
+  const visibleNotes = filter === 'all' || filter === 'notes' ? notes : [];
+  const visibleFiles = filter === 'all' || filter === 'files' ? files : [];
+
   const items: ListItem[] = [];
-  if (folders.length > 0) {
+  if (visibleFolders.length > 0) {
     items.push({
       type: 'section',
       key: 'section-folders',
-      title: showSectionCounts ? `FOLDERS · ${folders.length}` : 'FOLDERS',
+      title: showSectionCounts ? `FOLDERS · ${visibleFolders.length}` : 'FOLDERS',
     });
-    for (const f of folders) {
+    for (const f of visibleFolders) {
       items.push({ type: 'folder', data: f, key: `folder-${f.id}` });
     }
   }
-  if (notes.length > 0) {
+  if (visibleNotes.length > 0) {
     items.push({
       type: 'section',
       key: 'section-notes',
-      title: showSectionCounts ? `NOTES · ${notes.length}` : 'NOTES',
+      title: showSectionCounts ? `NOTES · ${visibleNotes.length}` : 'NOTES',
     });
-    for (const n of notes) {
+    for (const n of visibleNotes) {
       items.push({ type: 'note', data: n, key: `note-${n.id}` });
     }
   }
+  if (visibleFiles.length > 0) {
+    items.push({
+      type: 'section',
+      key: 'section-files',
+      title: showSectionCounts ? `FILES · ${visibleFiles.length}` : 'FILES',
+    });
+    for (const file of visibleFiles) {
+      items.push({ type: 'file', data: file, key: `file-${file.id}` });
+    }
+  }
+
+  const listHeader = (
+    <View>
+      {headerElement}
+      {showFilterChips && files.length > 0 ? (
+        <View style={styles.filterRow}>
+          {(
+            [
+              { id: 'all', label: `All (${folders.length + notes.length + files.length})` },
+              { id: 'notes', label: `Notes (${notes.length})` },
+              { id: 'files', label: `Files (${files.length})` },
+            ] as const
+          ).map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                onPress={() => setFilter(tab.id)}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: active ? theme.h2 : theme.panel3,
+                    borderColor: active ? theme.h2 : theme.border,
+                  },
+                ]}
+                activeOpacity={0.75}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: active ? '#fff' : theme.text },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
 
   return (
     <FlatList
       data={items}
       keyExtractor={(item) => item.key}
-      ListHeaderComponent={headerElement ?? undefined}
+      ListHeaderComponent={listHeader}
       renderItem={({ item }) => {
         if (item.type === 'section') {
           return (
@@ -113,11 +181,20 @@ export function ItemList({
             />
           );
         }
+        if (item.type === 'note') {
+          return (
+            <NoteCard
+              note={item.data}
+              onPress={() => onNotePress(item.data)}
+              onLongPress={() => onNoteLongPress(item.data)}
+            />
+          );
+        }
         return (
-          <NoteCard
-            note={item.data}
-            onPress={() => onNotePress(item.data)}
-            onLongPress={() => onNoteLongPress(item.data)}
+          <FileCard
+            file={item.data}
+            onPress={() => onFilePress?.(item.data)}
+            onLongPress={() => onFileLongPress?.(item.data)}
           />
         );
       }}
@@ -132,6 +209,23 @@ const styles = StyleSheet.create({
   list: {
     paddingBottom: 96,
     flexGrow: 1,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 2,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   sectionHeader: {
     paddingHorizontal: 16,

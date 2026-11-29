@@ -31,6 +31,7 @@ import {
   buildNotesSummaryMarkdown,
   sanitizeFilename,
 } from '../../../src/editor/export';
+import { toggleMarkdownTask } from '../../../src/editor/transforms';
 import {
   ConfirmDialog,
   MovePicker,
@@ -126,6 +127,10 @@ export default function ReaderScreen() {
   const latestDirectionRef = useRef(direction);
   const initialHighlightsRef = useRef<Highlight[]>([]);
   const shownImportToastRef = useRef(false);
+  const skipHtmlReloadContentRef = useRef<string | null>(null);
+  const cachedHtmlRef = useRef<string>('');
+  const latestNoteRef = useRef(note);
+  latestNoteRef.current = note;
   latestThemeRef.current = theme;
   latestFontSizeRef.current = fontSize;
   latestDirectionRef.current = direction;
@@ -191,7 +196,15 @@ export default function ReaderScreen() {
 
   const html = useMemo(() => {
     if (!note || initialScrollRatio === null) return '';
-    return renderNoteToHTML(note, latestThemeRef.current, {
+    if (
+      skipHtmlReloadContentRef.current !== null &&
+      note.content === skipHtmlReloadContentRef.current &&
+      cachedHtmlRef.current
+    ) {
+      skipHtmlReloadContentRef.current = null;
+      return cachedHtmlRef.current;
+    }
+    const generated = renderNoteToHTML(note, latestThemeRef.current, {
       fontSize: latestFontSizeRef.current,
       direction: latestDirectionRef.current,
       initialScrollRatio,
@@ -199,6 +212,8 @@ export default function ReaderScreen() {
       includeScript: true,
       includeHeaderStats: true,
     });
+    cachedHtmlRef.current = generated;
+    return generated;
   }, [note?.id, note?.title, note?.content, note?.format, initialScrollRatio]);
 
   const pushHighlightsToWebView = useCallback((list: Highlight[]) => {
@@ -347,6 +362,25 @@ export default function ReaderScreen() {
         case 'LINK_TAPPED':
           setPendingLink(msg.url);
           break;
+        case 'TOGGLE_CHECKBOX': {
+          const currentNote = latestNoteRef.current;
+          if (!currentNote || currentNote.format !== 'markdown') break;
+          const nextContent = toggleMarkdownTask(
+            currentNote.content,
+            msg.taskIndex,
+            msg.checked,
+          );
+          if (nextContent !== currentNote.content) {
+            skipHtmlReloadContentRef.current = nextContent;
+            useNoteStore.setState((state) =>
+              state.note && state.note.id === currentNote.id
+                ? { ...state, note: { ...state.note, content: nextContent } }
+                : state,
+            );
+            void getDB().updateNote(currentNote.id, { content: nextContent });
+          }
+          break;
+        }
       }
     },
     [id, theme, themeMode, fontSize, direction, highlights, pushHighlightsToWebView],

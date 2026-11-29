@@ -126,9 +126,14 @@ export function FAB({
                   color={theme.h1}
                   backgroundColor="rgba(196, 167, 231, 0.14)"
                 />
-                <Text style={[styles.menuText, { color: theme.text }]}>
-                  Import .md / .html file
-                </Text>
+                <View style={styles.menuLabelWrap}>
+                  <Text style={[styles.menuText, { color: theme.text }]}>
+                    Import study files
+                  </Text>
+                  <Text style={[styles.menuSub, { color: theme.muted }]}>
+                    PDF, Markdown, HTML, Images, Word, PPT, Excel...
+                  </Text>
+                </View>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -192,5 +197,12 @@ const styles = StyleSheet.create({
   menuText: {
     fontSize: 16,
     fontWeight: '500',
+  },
+  menuLabelWrap: {
+    flex: 1,
+  },
+  menuSub: {
+    fontSize: 12,
+    marginTop: 1,
   },
 });

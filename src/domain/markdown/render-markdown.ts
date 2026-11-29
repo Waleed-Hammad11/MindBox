@@ -57,15 +57,19 @@ function transformInlineHighlights(html: string): string {
 }
 
 function transformTaskLists(html: string): string {
-  let out = html.replace(
-    /<li>\s*\[ \]\s*/g,
-    '<li class="task"><input type="checkbox" disabled /> ',
+  let taskIdx = 0;
+  return html.replace(
+    /<li>\s*(<p(?:\s[^>]*)?>)?\s*\[([ xX])\]\s*/g,
+    (_full, openP: string | undefined, stateChar: string) => {
+      const isChecked = stateChar.toLowerCase() === 'x';
+      const idx = taskIdx++;
+      const checkbox = isChecked
+        ? '<input type="checkbox" checked disabled />'
+        : '<input type="checkbox" disabled />';
+      const doneClass = isChecked ? ' task-done' : '';
+      return `<li class="task${doneClass}" data-task-index="${idx}">${openP ?? ''}${checkbox} `;
+    },
   );
-  out = out.replace(
-    /<li>\s*\[[xX]\]\s*/g,
-    '<li class="task"><input type="checkbox" checked disabled /> ',
-  );
-  return out;
 }
 
 function wrapTables(html: string): string {

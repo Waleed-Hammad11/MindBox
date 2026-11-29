@@ -1,15 +1,17 @@
 import { create } from 'zustand';
-import { Folder, Note } from '../data/types';
+import { Folder, FolderFile, Note } from '../data/types';
 import { getDB } from './db-provider';
 
 export interface FolderCounts {
   folders: number;
   notes: number;
+  files: number;
 }
 
 interface FolderStoreState {
   folders: Folder[];
   notes: Note[];
+  files: FolderFile[];
   folderCounts: Record<string, FolderCounts>;
   currentFolderId: string | null;
   breadcrumb: Folder[];
@@ -18,17 +20,20 @@ interface FolderStoreState {
   loadFolder: (id: string | null) => Promise<void>;
   createFolder: (name: string) => Promise<Folder>;
   renameFolder: (id: string, name: string) => Promise<void>;
-  moveItem: (type: 'folder' | 'note', id: string, targetFolderId: string | null) => Promise<void>;
+  moveItem: (type: 'folder' | 'note' | 'file', id: string, targetFolderId: string | null) => Promise<void>;
   deleteFolder: (id: string) => Promise<void>;
   createNote: (title: string, format: 'markdown' | 'html') => Promise<Note>;
   renameNote: (id: string, title: string) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
+  renameFile: (id: string, name: string) => Promise<void>;
+  deleteFile: (id: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
 export const useFolderStore = create<FolderStoreState>((set, get) => ({
   folders: [],
   notes: [],
+  files: [],
   folderCounts: {},
   currentFolderId: null,
   breadcrumb: [],
@@ -38,9 +43,10 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
     set({ loading: true });
     try {
       const db = getDB();
-      const [folders, notes, breadcrumb] = await Promise.all([
+      const [folders, notes, files, breadcrumb] = await Promise.all([
         db.getFolders(id),
         db.getNotes(id),
+        db.getFiles(id),
         id ? db.getFolderPath(id) : Promise.resolve([]),
       ]);
 
@@ -52,6 +58,7 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
       set({
         folders,
         notes,
+        files,
         folderCounts,
         currentFolderId: id,
         breadcrumb,
@@ -76,15 +83,17 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
   },
 
   moveItem: async (
-    type: 'folder' | 'note',
+    type: 'folder' | 'note' | 'file',
     id: string,
     targetFolderId: string | null,
   ) => {
     const db = getDB();
     if (type === 'folder') {
       await db.moveFolder(id, targetFolderId);
-    } else {
+    } else if (type === 'note') {
       await db.updateNote(id, { folderId: targetFolderId });
+    } else {
+      await db.updateFile(id, { folderId: targetFolderId });
     }
     await get().refresh();
   },
@@ -111,6 +120,18 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
   deleteNote: async (id: string) => {
     const db = getDB();
     await db.deleteNote(id);
+    await get().refresh();
+  },
+
+  renameFile: async (id: string, name: string) => {
+    const db = getDB();
+    await db.updateFile(id, { name });
+    await get().refresh();
+  },
+
+  deleteFile: async (id: string) => {
+    const db = getDB();
+    await db.deleteFile(id);
     await get().refresh();
   },
 

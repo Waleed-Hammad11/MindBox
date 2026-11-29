@@ -8,6 +8,7 @@ import {
   LARGE_FILE_BYTES,
   MAX_FILE_BYTES,
   pickAndImportFile,
+  pickAndImportFiles,
 } from '../file-import';
 
 jest.mock('expo-document-picker', () => ({
@@ -15,8 +16,17 @@ jest.mock('expo-document-picker', () => ({
 }));
 
 jest.mock('expo-file-system', () => ({
-  File: jest.fn().mockImplementation((uri: string) => ({
-    uri,
+  Paths: { document: 'file:///mock-docs' },
+  Directory: jest.fn().mockImplementation((...args: unknown[]) => ({
+    uri: `file:///mock-docs/${String(args[1] ?? '')}`,
+    create: jest.fn(),
+  })),
+  File: jest.fn().mockImplementation((...args: unknown[]) => ({
+    uri: typeof args[0] === 'string' ? args[0] : `file:///mock-docs/mindbox-files/${String(args[1] ?? 'file')}`,
+    size: 2048,
+    exists: true,
+    copy: jest.fn().mockResolvedValue(undefined),
+    delete: jest.fn(),
     text: jest.fn().mockResolvedValue('# Mocked File\nContent from URI'),
   })),
 }));
@@ -134,5 +144,50 @@ describe('File import pipeline', () => {
       expect(okRes.note.format).toBe('markdown');
       expect(okRes.note.content).toBe('# Mocked File\nContent from URI');
     }
+  });
+
+  it('batch-imports mixed Markdown notes and PDF/Office/Image attachments into a folder', async () => {
+    const folder = await db.createFolder('Biology', null);
+    const mockedPick = DocumentPicker.getDocumentAsync as jest.Mock;
+    mockedPick.mockResolvedValueOnce({
+      canceled: false,
+      assets: [
+        {
+          name: 'cell-notes.md',
+          uri: 'file:///cache/cell-notes.md',
+          mimeType: 'text/markdown',
+          size: 30,
+          lastModified: 1,
+        },
+        {
+          name: 'chapter1.pdf',
+          uri: 'file:///cache/chapter1.pdf',
+          mimeType: 'application/pdf',
+          size: 12000,
+          lastModified: 2,
+        },
+        {
+          name: 'lab-report.docx',
+          uri: 'file:///cache/lab-report.docx',
+          mimeType:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          size: 8000,
+          lastModified: 3,
+        },
+      ],
+    });
+
+    const batchRes = await pickAndImportFiles(db, folder.id);
+    expect(batchRes.canceled).toBe(false);
+    if (!batchRes.canceled) {
+      expect(batchRes.items).toHaveLength(3);
+      expect(batchRes.items[0].kind).toBe('note');
+      expect(batchRes.items[1].kind).toBe('file');
+      expect(batchRes.items[2].kind).toBe('file');
+    }
+
+    expect((await db.getNotes(folder.id)).length).toBe(1);
+    const files = await db.getFiles(folder.id);
+    expect(files.map((f) => f.fileKind).sort()).toEqual(['pdf', 'word']);
   });
 });

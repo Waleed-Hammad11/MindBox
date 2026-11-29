@@ -12,14 +12,32 @@ import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme';
-import type { Note } from '../src/data/types';
+import type { FolderFile, Note } from '../src/data/types';
+import { formatFileSize } from '../src/data/file-storage';
 import { getDB } from '../src/state';
-import { SearchBar, SearchResultCard, ScreenTransition } from '../src/components';
+import {
+  SearchBar,
+  SearchResultCard,
+  ScreenTransition,
+  IconBadge,
+  getFileVisualMeta,
+} from '../src/components';
 
-interface SearchResultItem {
-  note: Note;
-  folderPath: string;
-}
+type SearchResultItem =
+  | {
+      kind: 'note';
+      key: string;
+      note: Note;
+      folderPath: string;
+      updatedAt: number;
+    }
+  | {
+      kind: 'file';
+      key: string;
+      file: FolderFile;
+      folderPath: string;
+      updatedAt: number;
+    };
 
 export default function SearchScreen() {
   const theme = useTheme();
@@ -51,18 +69,46 @@ export default function SearchScreen() {
     setHasSearched(true);
     try {
       const db = getDB();
-      const notes = await db.searchNotes(trimmed);
-      const withPaths = await Promise.all(
-        notes.map(async (note) => {
-          let folderPath = '';
-          if (note.folderId) {
-            const path = await db.getFolderPath(note.folderId);
-            folderPath = path.map((f) => f.name).join(' › ');
-          }
-          return { note, folderPath };
-        }),
+      const [notes, files] = await Promise.all([
+        db.searchNotes(trimmed),
+        db.searchFiles(trimmed),
+      ]);
+
+      const folderCache = new Map<string, string>();
+      const resolveFolderPath = async (folderId: string | null): Promise<string> => {
+        if (!folderId) return '';
+        const cached = folderCache.get(folderId);
+        if (cached !== undefined) return cached;
+        const path = await db.getFolderPath(folderId);
+        const joined = path.map((f) => f.name).join(' › ');
+        folderCache.set(folderId, joined);
+        return joined;
+      };
+
+      const noteItems: SearchResultItem[] = await Promise.all(
+        notes.map(async (note) => ({
+          kind: 'note' as const,
+          key: `note-${note.id}`,
+          note,
+          folderPath: await resolveFolderPath(note.folderId),
+          updatedAt: note.updatedAt,
+        })),
       );
-      setResults(withPaths);
+
+      const fileItems: SearchResultItem[] = await Promise.all(
+        files.map(async (file) => ({
+          kind: 'file' as const,
+          key: `file-${file.id}`,
+          file,
+          folderPath: await resolveFolderPath(file.folderId),
+          updatedAt: file.updatedAt,
+        })),
+      );
+
+      const combined = [...noteItems, ...fileItems].sort(
+        (a, b) => b.updatedAt - a.updatedAt,
+      );
+      setResults(combined);
     } finally {
       setSearching(false);
     }
@@ -86,84 +132,121 @@ export default function SearchScreen() {
   return (
     <ScreenTransition direction="vertical" style={{ backgroundColor: theme.background }}>
       <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: theme.panel,
-            borderBottomColor: theme.border,
-            paddingTop: Math.max(10, insets.top + 6),
-          },
-        ]}
-      >
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.backBtn}
-          accessibilityLabel="Back"
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.panel,
+              borderBottomColor: theme.border,
+              paddingTop: Math.max(10, insets.top + 6),
+            },
+          ]}
         >
-          <Feather name="chevron-left" size={24} color={theme.text} />
-        </TouchableOpacity>
-        <SearchBar
-          value={query}
-          onChangeText={handleChangeText}
-          onClear={handleClear}
-          inputRef={inputRef}
-          compact
-        />
-      </View>
-
-      {searching && <ActivityIndicator style={styles.loader} color={theme.h2} />}
-
-      {!searching && !hasSearched && (
-        <View style={styles.empty}>
-          <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
-            <Feather name="search" size={28} color={theme.h2} />
-          </View>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            Search your notes
-          </Text>
-          <Text style={[styles.emptySub, { color: theme.muted }]}>
-            Search checks note titles and content.
-          </Text>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={styles.backBtn}
+            accessibilityLabel="Back"
+          >
+            <Feather name="chevron-left" size={24} color={theme.text} />
+          </TouchableOpacity>
+          <SearchBar
+            value={query}
+            onChangeText={handleChangeText}
+            onClear={handleClear}
+            inputRef={inputRef}
+            compact
+          />
         </View>
-      )}
 
-      {!searching && hasSearched && results.length === 0 && (
-        <View style={styles.empty}>
-          <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
-            <Feather name="search" size={28} color={theme.h2} />
-          </View>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            No results for "{query.trim()}"
-          </Text>
-          <Text style={[styles.emptySub, { color: theme.muted }]}>
-            Search checks note titles and content.
-          </Text>
-        </View>
-      )}
+        {searching && <ActivityIndicator style={styles.loader} color={theme.h2} />}
 
-      {!searching && hasSearched && results.length > 0 && (
-        <FlatList
-          data={results}
-          keyExtractor={(item) => item.note.id}
-          ListHeaderComponent={
-            <View style={styles.resultsHeader}>
-              <Text style={[styles.resultsLabel, { color: theme.muted }]}>
-                {results.length} RESULT{results.length === 1 ? '' : 'S'}
-              </Text>
+        {!searching && !hasSearched && (
+          <View style={styles.empty}>
+            <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
+              <Feather name="search" size={28} color={theme.h2} />
             </View>
-          }
-          renderItem={({ item }) => (
-            <SearchResultCard
-              note={item.note}
-              query={query}
-              folderPath={item.folderPath}
-              onPress={() => router.push(`/note/${item.note.id}`)}
-            />
-          )}
-          contentContainerStyle={styles.list}
-        />
-      )}
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              Search notes & study files
+            </Text>
+            <Text style={[styles.emptySub, { color: theme.muted }]}>
+              Search checks note titles, content, PDFs, images, and Office files.
+            </Text>
+          </View>
+        )}
+
+        {!searching && hasSearched && results.length === 0 && (
+          <View style={styles.empty}>
+            <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
+              <Feather name="search" size={28} color={theme.h2} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              No results for "{query.trim()}"
+            </Text>
+            <Text style={[styles.emptySub, { color: theme.muted }]}>
+              Search checks note titles, content, and study file names.
+            </Text>
+          </View>
+        )}
+
+        {!searching && hasSearched && results.length > 0 && (
+          <FlatList
+            data={results}
+            keyExtractor={(item) => item.key}
+            ListHeaderComponent={
+              <View style={styles.resultsHeader}>
+                <Text style={[styles.resultsLabel, { color: theme.muted }]}>
+                  {results.length} RESULT{results.length === 1 ? '' : 'S'}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => {
+              if (item.kind === 'note') {
+                return (
+                  <SearchResultCard
+                    note={item.note}
+                    query={query}
+                    folderPath={item.folderPath}
+                    onPress={() => router.push(`/note/${item.note.id}`)}
+                  />
+                );
+              }
+              const meta = getFileVisualMeta(item.file.fileKind, item.file.extension);
+              const sizeStr =
+                item.file.sizeBytes > 0
+                  ? ` · ${formatFileSize(item.file.sizeBytes)}`
+                  : '';
+              const loc = item.folderPath ? `Home › ${item.folderPath}` : 'Home';
+              return (
+                <TouchableOpacity
+                  style={[styles.fileRow, { borderBottomColor: theme.border }]}
+                  onPress={() => router.push(`/file/${item.file.id}`)}
+                  activeOpacity={0.65}
+                >
+                  <IconBadge
+                    name={meta.icon}
+                    color={meta.color}
+                    backgroundColor={meta.backgroundColor}
+                  />
+                  <View style={styles.fileInfo}>
+                    <Text
+                      style={[styles.fileTitle, { color: theme.text }]}
+                      numberOfLines={1}
+                    >
+                      {item.file.name}
+                    </Text>
+                    <Text
+                      style={[styles.filePath, { color: theme.h2 }]}
+                      numberOfLines={1}
+                    >
+                      {`${meta.label}${sizeStr} · ${loc}`}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+            contentContainerStyle={styles.list}
+          />
+        )}
       </View>
     </ScreenTransition>
   );
@@ -228,5 +311,25 @@ const styles = StyleSheet.create({
   },
   list: {
     paddingBottom: 32,
+  },
+  fileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 62,
+    gap: 14,
+  },
+  fileInfo: {
+    flex: 1,
+  },
+  fileTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 3,
+  },
+  filePath: {
+    fontSize: 13,
   },
 });

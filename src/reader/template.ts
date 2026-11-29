@@ -191,6 +191,15 @@ ${rootVarsCss}
     li { margin: 0.2em 0; overflow-wrap: anywhere; }
     li::marker { color: var(--h1); }
     li.task { list-style: none; margin-inline-start: -18px; }
+    li.task input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      vertical-align: middle;
+      margin-inline-end: 7px;
+      accent-color: var(--h2);
+      cursor: pointer;
+    }
+    li.task.task-done { opacity: 0.72; }
     blockquote {
       margin: 12px 0;
       padding: 10px 14px;

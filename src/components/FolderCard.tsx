@@ -24,6 +24,9 @@ function buildSubtitle(folder: Folder, counts?: FolderCounts): string {
     if (counts.notes > 0) {
       parts.push(`${counts.notes} note${counts.notes === 1 ? '' : 's'}`);
     }
+    if (counts.files > 0) {
+      parts.push(`${counts.files} file${counts.files === 1 ? '' : 's'}`);
+    }
   }
   parts.push(formatRelativeDate(folder.updatedAt));
   return parts.join(' · ');

@@ -56,10 +56,12 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(renderedHtml).toContain('class="code-lang">python<');
     expect(renderedHtml).toContain('class="tok-keyword">def<');
 
-    const mdExtra = '> [!warning]\n> Watch out!\n\n```c++\nint main() { return 0; }\n```';
+    const mdExtra = '> [!warning]\n> Watch out!\n\n```c++\nint main() { return 0; }\n```\n\n- [ ] Loose task 1\n\n- [x] Loose task 2';
     const renderedMd = renderNoteBody({ format: 'markdown', content: mdExtra });
     expect(renderedMd).toContain('<div class="gold">');
     expect(renderedMd).toContain('class="code-lang">c++<');
     expect(renderedMd).toContain('class="tok-keyword">int<');
+    expect(renderedMd).toContain('data-task-index="0"');
+    expect(renderedMd).toContain('data-task-index="1"');
   });
 });

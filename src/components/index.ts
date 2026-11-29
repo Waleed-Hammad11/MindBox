@@ -1,5 +1,6 @@
 export { FolderCard } from './FolderCard';
 export { NoteCard } from './NoteCard';
+export { FileCard, getFileVisualMeta } from './FileCard';
 export { ItemList } from './ItemList';
 export { FAB } from './FAB';
 export { EmptyState } from './EmptyState';

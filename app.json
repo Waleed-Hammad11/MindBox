@@ -12,25 +12,41 @@
       "expo-sqlite",
       "expo-sharing",
       "expo-document-picker",
-      "./plugins/withMindBoxShareIntent"
+      "./plugins/withMindBoxShareIntent",
+      "./plugins/withMindBoxPdfViewer"
     ],
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "package": "com.mindbox.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "intentFilters": [
         {
           "action": "SEND",
           "category": ["DEFAULT"],
           "data": [
-            { "mimeType": "text/markdown" },
-            { "mimeType": "text/x-markdown" },
-            { "mimeType": "text/html" },
+            { "mimeType": "text/*" },
             { "mimeType": "application/xhtml+xml" },
-            { "mimeType": "text/plain" },
+            { "mimeType": "application/pdf" },
+            { "mimeType": "image/*" },
+            { "mimeType": "application/msword" },
+            { "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+            { "mimeType": "application/vnd.ms-powerpoint" },
+            { "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+            { "mimeType": "application/vnd.ms-excel" },
+            { "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+            { "mimeType": "application/vnd.oasis.opendocument.text" },
+            { "mimeType": "application/vnd.oasis.opendocument.presentation" },
+            { "mimeType": "application/vnd.oasis.opendocument.spreadsheet" },
             { "mimeType": "application/octet-stream" }
+          ]
+        },
+        {
+          "action": "SEND_MULTIPLE",
+          "category": ["DEFAULT"],
+          "data": [
+            { "mimeType": "*/*" }
           ]
         },
         {
@@ -43,7 +59,16 @@
             { "mimeType": "text/x-markdown" },
             { "mimeType": "text/html" },
             { "mimeType": "application/xhtml+xml" },
-            { "mimeType": "text/plain" }
+            { "mimeType": "text/plain" },
+            { "mimeType": "text/csv" },
+            { "mimeType": "application/pdf" },
+            { "mimeType": "image/*" },
+            { "mimeType": "application/msword" },
+            { "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+            { "mimeType": "application/vnd.ms-powerpoint" },
+            { "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+            { "mimeType": "application/vnd.ms-excel" },
+            { "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }
           ]
         },
         {
@@ -56,12 +81,22 @@
             { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.html" },
             { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.html" },
             { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.htm" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.pdf" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.docx" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.pptx" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.xlsx" },
+            { "scheme": "content", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.csv" },
             { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.md" },
             { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.md" },
             { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.markdown" },
             { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.html" },
             { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\..*\\.html" },
-            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.htm" }
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.htm" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.pdf" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.docx" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.pptx" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.xlsx" },
+            { "scheme": "file", "host": "*", "mimeType": "*/*", "pathPattern": ".*\\.csv" }
           ]
         }
       ],

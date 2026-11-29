@@ -5,6 +5,7 @@ import {
   toggleNumberedList,
   insertLink,
   applyToolbarAction,
+  toggleMarkdownTask,
 } from '../transforms';
 import { continueListOnEnter } from '../list-continuation';
 
@@ -105,5 +106,28 @@ describe('List continuation (FR-14)', () => {
     expect(nested?.content).toBe('  * nested\n  * ');
 
     expect(continueListOnEnter('plain paragraph', 'plain paragraph\n')).toBeNull();
+  });
+
+  it('toggles specific Markdown task checkboxes while ignoring code fences', () => {
+    const md = [
+      '# Tasks',
+      '- [ ] First task',
+      '```markdown',
+      '- [ ] Not a real task',
+      '```',
+      '',
+      '- [x] Second real task',
+      '1. [ ] Numbered task',
+    ].join('\n');
+
+    const step1 = toggleMarkdownTask(md, 0, true);
+    expect(step1).toContain('- [x] First task');
+    expect(step1).toContain('- [ ] Not a real task');
+
+    const step2 = toggleMarkdownTask(step1, 1, false);
+    expect(step2).toContain('- [ ] Second real task');
+
+    const step3 = toggleMarkdownTask(step2, 2, true);
+    expect(step3).toContain('1. [x] Numbered task');
   });
 });

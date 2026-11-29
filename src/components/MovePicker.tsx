@@ -17,6 +17,8 @@ import { getDB } from '../state/db-provider';
 interface MovePickerProps {
   visible: boolean;
   itemTitle?: string;
+  titleOverride?: string;
+  confirmLabel?: string;
   excludeIds: string[];
   onSelect: (folderId: string | null) => void;
   onCancel: () => void;
@@ -31,6 +33,8 @@ interface FolderNode {
 export function MovePicker({
   visible,
   itemTitle,
+  titleOverride,
+  confirmLabel = 'Move here',
   excludeIds,
   onSelect,
   onCancel,
@@ -102,7 +106,11 @@ export function MovePicker({
           </View>
 
           <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
-            {itemTitle ? `Move "${itemTitle}" to...` : 'Move to...'}
+            {titleOverride
+              ? titleOverride
+              : itemTitle
+                ? `Move "${itemTitle}" to...`
+                : 'Move to...'}
           </Text>
 
           <TouchableOpacity
@@ -194,7 +202,7 @@ export function MovePicker({
               activeOpacity={0.8}
             >
               <Text style={[styles.footerBtnText, { color: '#fff' }]}>
-                Move here
+                {confirmLabel}
               </Text>
             </TouchableOpacity>
           </View>

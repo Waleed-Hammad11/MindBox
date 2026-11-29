@@ -19,27 +19,48 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
-import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
-data class MindBoxShareData(
+data class MindBoxShareItem(
   val uri: String?,
+  val cacheUri: String?,
   val fileName: String?,
   val mimeType: String?,
   val content: String?,
   val subject: String?,
+  val sizeBytes: Long?,
   val error: String? = null
 ) {
   fun toWritableMap(): WritableMap {
     val map = Arguments.createMap()
     if (uri != null) map.putString("uri", uri) else map.putNull("uri")
+    if (cacheUri != null) map.putString("cacheUri", cacheUri) else map.putNull("cacheUri")
     if (fileName != null) map.putString("fileName", fileName) else map.putNull("fileName")
     if (mimeType != null) map.putString("mimeType", mimeType) else map.putNull("mimeType")
     if (content != null) map.putString("content", content) else map.putNull("content")
     if (subject != null) map.putString("subject", subject) else map.putNull("subject")
+    if (sizeBytes != null) map.putDouble("sizeBytes", sizeBytes.toDouble()) else map.putNull("sizeBytes")
     if (error != null) map.putString("error", error)
     return map
+  }
+}
+
+data class MindBoxShareBatch(
+  val items: List<MindBoxShareItem>
+) {
+  fun toWritableMap(): WritableMap {
+    val root = Arguments.createMap()
+    val arr: WritableArray = Arguments.createArray()
+    for (item in items) {
+      arr.pushMap(item.toWritableMap())
+    }
+    root.putArray("items", arr)
+    return root
   }
 }
 
@@ -63,12 +84,12 @@ class MindBoxShareIntentModule(
 
   @ReactMethod
   fun consumePendingShare(promise: Promise) {
-    val data = synchronized(lock) {
-      val current = pendingShare
-      pendingShare = null
+    val batch = synchronized(lock) {
+      val current = pendingBatch
+      pendingBatch = null
       current
     }
-    promise.resolve(data?.toWritableMap())
+    promise.resolve(batch?.toWritableMap())
   }
 
   @ReactMethod
@@ -86,12 +107,12 @@ class MindBoxShareIntentModule(
   companion object {
     private const val EVENT_NAME = "MindBoxShareReceived"
     private const val EXTRA_HANDLED = "com.mindbox.app.SHARE_HANDLED"
-    private const val MAX_BYTES = 10 * 1024 * 1024
+    private const val MAX_BYTES = 100L * 1024L * 1024L
 
     private val lock = Any()
 
     @Volatile
-    private var pendingShare: MindBoxShareData? = null
+    private var pendingBatch: MindBoxShareBatch? = null
 
     @Volatile
     private var activeContext: ReactApplicationContext? = null
@@ -104,22 +125,27 @@ class MindBoxShareIntentModule(
       if (intent.getBooleanExtra(EXTRA_HANDLED, false)) return
 
       val action = intent.action ?: return
-      if (action != Intent.ACTION_SEND && action != Intent.ACTION_VIEW) return
+      if (
+        action != Intent.ACTION_SEND &&
+        action != Intent.ACTION_SEND_MULTIPLE &&
+        action != Intent.ACTION_VIEW
+      ) return
 
-      val extracted = extractShareData(activity, intent, action) ?: return
+      val extracted = extractShareBatch(activity, intent, action)
+      if (extracted.isEmpty()) return
 
-      // Mark as handled and clear file URI data so expo-router does not treat content:// as an internal route.
       intent.putExtra(EXTRA_HANDLED, true)
       if (action == Intent.ACTION_VIEW) {
         intent.data = null
       }
 
+      val batch = MindBoxShareBatch(extracted)
       val ctx = activeContext
       if (ctx != null && listenerCount > 0 && (ctx.hasActiveReactInstance() || ctx.isBridgeless)) {
         try {
           ctx
             .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-            .emit(EVENT_NAME, extracted.toWritableMap())
+            .emit(EVENT_NAME, batch.toWritableMap())
           return
         } catch (_: Throwable) {
           // Fall back to pending buffer if JS bridge is not ready yet.
@@ -127,43 +153,54 @@ class MindBoxShareIntentModule(
       }
 
       synchronized(lock) {
-        pendingShare = extracted
+        pendingBatch = batch
       }
     }
 
-    private fun extractShareData(
+    private fun extractShareBatch(
       activity: Activity,
       intent: Intent,
       action: String
-    ): MindBoxShareData? {
+    ): List<MindBoxShareItem> {
+      val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+
       if (action == Intent.ACTION_VIEW) {
-        val uri = intent.data ?: return null
+        val uri = intent.data ?: return emptyList()
         val scheme = uri.scheme?.lowercase()
         if (scheme != "content" && scheme != "file") {
-          return null
+          return emptyList()
         }
-        return readUriPayload(activity, uri, intent.type, intent.getStringExtra(Intent.EXTRA_SUBJECT))
+        return listOf(copyUriToCache(activity, uri, intent.type, subject))
       }
 
       if (action == Intent.ACTION_SEND) {
         val streamUri = getStreamUri(intent)
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
         if (streamUri != null) {
-          return readUriPayload(activity, streamUri, intent.type, subject)
+          return listOf(copyUriToCache(activity, streamUri, intent.type, subject))
         }
         val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (!extraText.isNullOrBlank()) {
-          return MindBoxShareData(
-            uri = null,
-            fileName = null,
-            mimeType = intent.type ?: "text/plain",
-            content = extraText,
-            subject = subject
+          return listOf(
+            MindBoxShareItem(
+              uri = null,
+              cacheUri = null,
+              fileName = null,
+              mimeType = intent.type ?: "text/plain",
+              content = extraText,
+              subject = subject,
+              sizeBytes = extraText.toByteArray(Charsets.UTF_8).size.toLong()
+            )
           )
         }
+        return emptyList()
       }
 
-      return null
+      if (action == Intent.ACTION_SEND_MULTIPLE) {
+        val uris = getStreamUriList(intent)
+        return uris.map { u -> copyUriToCache(activity, u, null, subject) }
+      }
+
+      return emptyList()
     }
 
     private fun getStreamUri(intent: Intent): Uri? {
@@ -181,62 +218,104 @@ class MindBoxShareIntentModule(
       return null
     }
 
-    private fun readUriPayload(
+    private fun getStreamUriList(intent: Intent): List<Uri> {
+      val out = ArrayList<Uri>()
+      val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+      }
+      if (list != null) {
+        out.addAll(list.filterNotNull())
+      }
+      if (out.isEmpty()) {
+        val clip = intent.clipData
+        if (clip != null) {
+          for (i in 0 until clip.itemCount) {
+            val u = clip.getItemAt(i)?.uri
+            if (u != null) out.add(u)
+          }
+        }
+      }
+      return out
+    }
+
+    private fun copyUriToCache(
       activity: Activity,
       uri: Uri,
       intentMime: String?,
       subject: String?
-    ): MindBoxShareData {
+    ): MindBoxShareItem {
       val resolver = activity.contentResolver
-      val displayName = queryDisplayName(activity, uri) ?: uri.lastPathSegment
-      val resolvedMime = intentMime ?: resolver.getType(uri)
+      val displayName = queryDisplayName(activity, uri) ?: uri.lastPathSegment ?: "shared_file"
+      val resolvedMime = resolver.getType(uri) ?: intentMime
+
+      val shareDir = File(activity.cacheDir, "mindbox-share")
+      if (!shareDir.exists()) shareDir.mkdirs()
+
+      val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(90)
+      val outFile = File(shareDir, "\${UUID.randomUUID()}_\$safeName")
 
       return try {
-        val stream = resolver.openInputStream(uri)
-          ?: return MindBoxShareData(
+        val input = resolver.openInputStream(uri)
+          ?: return MindBoxShareItem(
             uri = uri.toString(),
+            cacheUri = null,
             fileName = displayName,
             mimeType = resolvedMime,
             content = null,
-            subject = subject
+            subject = subject,
+            sizeBytes = null,
+            error = "Unable to open shared file stream."
           )
 
-        stream.use { input ->
-          val buffer = ByteArray(16 * 1024)
-          val output = ByteArrayOutputStream()
-          var total = 0
-          while (true) {
-            val read = input.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > MAX_BYTES) {
-              return MindBoxShareData(
-                uri = uri.toString(),
-                fileName = displayName,
-                mimeType = resolvedMime,
-                content = null,
-                subject = subject,
-                error = "File is too large to import (maximum 10 MB)."
-              )
+        var total = 0L
+        input.use { src ->
+          FileOutputStream(outFile).use { dst ->
+            val buf = ByteArray(32 * 1024)
+            while (true) {
+              val read = src.read(buf)
+              if (read == -1) break
+              total += read
+              if (total > MAX_BYTES) {
+                outFile.delete()
+                return MindBoxShareItem(
+                  uri = uri.toString(),
+                  cacheUri = null,
+                  fileName = displayName,
+                  mimeType = resolvedMime,
+                  content = null,
+                  subject = subject,
+                  sizeBytes = total,
+                  error = "File is too large to import (maximum 100 MB)."
+                )
+              }
+              dst.write(buf, 0, read)
             }
-            output.write(buffer, 0, read)
           }
-          val text = output.toByteArray().toString(Charsets.UTF_8)
-          MindBoxShareData(
-            uri = uri.toString(),
-            fileName = displayName,
-            mimeType = resolvedMime,
-            content = text,
-            subject = subject
-          )
         }
-      } catch (_: Throwable) {
-        MindBoxShareData(
+
+        MindBoxShareItem(
           uri = uri.toString(),
+          cacheUri = Uri.fromFile(outFile).toString(),
           fileName = displayName,
           mimeType = resolvedMime,
           content = null,
-          subject = subject
+          subject = subject,
+          sizeBytes = total
+        )
+      } catch (t: Throwable) {
+        outFile.delete()
+        MindBoxShareItem(
+          uri = uri.toString(),
+          cacheUri = null,
+          fileName = displayName,
+          mimeType = resolvedMime,
+          content = null,
+          subject = subject,
+          sizeBytes = null,
+          error = t.message ?: "Unable to read shared file."
         )
       }
     }

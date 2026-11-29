@@ -3,15 +3,16 @@ import { Alert, View, StyleSheet } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useTheme } from '../theme';
 import { useFolderStore, getDB } from '../state';
-import { Folder, Note } from '../data/types';
-import { pickAndImportFile } from '../data/file-import';
+import { Folder, FolderFile, Note } from '../data/types';
+import { pickAndImportFiles } from '../data/file-import';
+import { openFileWithExternalApp, shareStoredFile } from '../data/file-storage';
 import { loadSampleData } from '../data/sample-data';
 import { ItemList } from './ItemList';
 import { FAB } from './FAB';
 import { Breadcrumb } from './Breadcrumb';
 import { InputDialog } from './InputDialog';
 import { ConfirmDialog } from './ConfirmDialog';
-import { ActionMenu } from './ActionMenu';
+import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { MovePicker } from './MovePicker';
 import { Toast } from './Toast';
 
@@ -19,11 +20,12 @@ type DialogState =
   | { type: 'none' }
   | { type: 'newFolder' }
   | { type: 'newNote'; format: 'markdown' | 'html' }
-  | { type: 'rename'; item: Folder | Note; kind: 'folder' | 'note' }
+  | { type: 'rename'; item: Folder | Note | FolderFile; kind: 'folder' | 'note' | 'file' }
   | { type: 'deleteFolder'; folder: Folder; message: string }
   | { type: 'deleteNote'; note: Note }
-  | { type: 'move'; id: string; title: string; kind: 'folder' | 'note' }
-  | { type: 'menu'; item: Folder | Note; kind: 'folder' | 'note' };
+  | { type: 'deleteFile'; file: FolderFile }
+  | { type: 'move'; id: string; title: string; kind: 'folder' | 'note' | 'file' }
+  | { type: 'menu'; item: Folder | Note | FolderFile; kind: 'folder' | 'note' | 'file' };
 
 interface FolderBrowserProps {
   folderId: string | null;
@@ -45,6 +47,7 @@ export function FolderBrowser({
   const {
     folders,
     notes,
+    files,
     folderCounts,
     breadcrumb,
     loading,
@@ -53,8 +56,10 @@ export function FolderBrowser({
     createNote,
     renameFolder,
     renameNote,
+    renameFile,
     deleteFolder,
     deleteNote,
+    deleteFile,
     moveItem,
   } = useFolderStore();
 
@@ -102,16 +107,19 @@ export function FolderBrowser({
     const subIds = await db.getSubfolderIds(folder.id);
     const allFolderIds = [folder.id, ...subIds];
 
-    const notesArrays = await Promise.all(
-      allFolderIds.map((fid) => db.getNotes(fid)),
-    );
+    const [notesArrays, filesArrays] = await Promise.all([
+      Promise.all(allFolderIds.map((fid) => db.getNotes(fid))),
+      Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
+    ]);
     const allNotes = notesArrays.flat();
+    const allFiles = filesArrays.flat();
     const highlightsArrays = await Promise.all(
       allNotes.map((n) => db.getHighlights(n.id)),
     );
 
     const totalSubfolders = subIds.length;
     const totalNotes = allNotes.length;
+    const totalFiles = allFiles.length;
     const totalHighlights = highlightsArrays.reduce(
       (sum, list) => sum + list.length,
       0,
@@ -123,6 +131,9 @@ export function FolderBrowser({
     }
     if (totalNotes > 0) {
       parts.push(`${totalNotes} note${totalNotes === 1 ? '' : 's'}`);
+    }
+    if (totalFiles > 0) {
+      parts.push(`${totalFiles} file${totalFiles === 1 ? '' : 's'}`);
     }
     if (totalHighlights > 0) {
       parts.push(`${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`);
@@ -142,20 +153,34 @@ export function FolderBrowser({
     await loadFolder(folderId);
   };
 
-  const handleImportFile = async () => {
+  const handleImportFiles = async () => {
     try {
       const db = getDB();
-      const result = await pickAndImportFile(db, folderId);
+      const result = await pickAndImportFiles(db, folderId);
       if (result.canceled) return;
 
       await loadFolder(folderId);
-      const prefix = result.isLarge ? 'Imported large file' : 'Imported';
-      showToast(`${prefix}: ${result.fileName}`, 'Open', () => {
-        setToast(null);
-        router.push(`/note/${result.note.id}`);
-      });
+
+      if (result.items.length === 1) {
+        const single = result.items[0];
+        const targetRoute =
+          single.kind === 'note'
+            ? `/note/${single.note.id}`
+            : `/file/${single.file.id}`;
+        const prefix = single.isLarge ? 'Imported large file' : 'Imported';
+        showToast(`${prefix}: ${single.fileName}`, 'Open', () => {
+          setToast(null);
+          router.push(targetRoute);
+        });
+      } else {
+        showToast(`Imported ${result.items.length} study files`);
+      }
+
+      if (result.errors.length > 0) {
+        Alert.alert('Some files skipped', result.errors.join('\n'));
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to import file.';
+      const msg = err instanceof Error ? err.message : 'Unable to import files.';
       Alert.alert('Import failed', msg);
     }
   };
@@ -168,12 +193,98 @@ export function FolderBrowser({
     }
   };
 
+  const getItemTitle = (
+    item: Folder | Note | FolderFile,
+    kind: 'folder' | 'note' | 'file',
+  ): string => {
+    if (kind === 'folder') return (item as Folder).name;
+    if (kind === 'note') return (item as Note).title;
+    return (item as FolderFile).name;
+  };
+
   const menuTitle =
-    dialog.type === 'menu'
-      ? dialog.kind === 'folder'
-        ? (dialog.item as Folder).name
-        : (dialog.item as Note).title
-      : '';
+    dialog.type === 'menu' ? getItemTitle(dialog.item, dialog.kind) : '';
+
+  const buildMenuItems = (): ActionMenuItem[] => {
+    if (dialog.type !== 'menu') return [];
+    const { item, kind } = dialog;
+
+    const baseItems: ActionMenuItem[] = [
+      {
+        label: 'Rename',
+        icon: 'edit-2',
+        onPress: () => setDialog({ type: 'rename', item, kind }),
+      },
+      {
+        label: 'Move to folder',
+        icon: 'folder',
+        onPress: () =>
+          setDialog({
+            type: 'move',
+            id: item.id,
+            title: getItemTitle(item, kind),
+            kind,
+          }),
+      },
+      {
+        label: 'Delete',
+        icon: 'trash-2',
+        destructive: true,
+        onPress: () => {
+          if (kind === 'folder') {
+            void openDeleteFolderDialog(item as Folder);
+          } else if (kind === 'note') {
+            setDialog({ type: 'deleteNote', note: item as Note });
+          } else {
+            setDialog({ type: 'deleteFile', file: item as FolderFile });
+          }
+        },
+      },
+    ];
+
+    if (kind === 'file') {
+      const fileItem = item as FolderFile;
+      return [
+        {
+          label: 'Open',
+          icon: 'eye',
+          onPress: () => {
+            close();
+            router.push(`/file/${fileItem.id}`);
+          },
+        },
+        {
+          label: 'Open with app',
+          icon: 'external-link',
+          onPress: () => {
+            close();
+            void openFileWithExternalApp(fileItem).catch((err) => {
+              Alert.alert(
+                'Cannot open file',
+                err instanceof Error ? err.message : 'No compatible app found.',
+              );
+            });
+          },
+        },
+        {
+          label: 'Share',
+          icon: 'share-2',
+          onPress: () => {
+            close();
+            void shareStoredFile(fileItem).catch((err) => {
+              Alert.alert(
+                'Share failed',
+                err instanceof Error ? err.message : 'Unable to share file.',
+              );
+            });
+          },
+        },
+        ...baseItems,
+      ];
+    }
+
+    return baseItems;
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -184,16 +295,21 @@ export function FolderBrowser({
       <ItemList
         folders={folders}
         notes={notes}
+        files={files}
         folderCounts={folderCounts}
         showSectionCounts={showSectionCounts}
         headerElement={listHeaderElement}
         onFolderPress={(folder) => router.push(`/folder/${folder.id}`)}
         onNotePress={(note) => router.push(`/note/${note.id}`)}
+        onFilePress={(file) => router.push(`/file/${file.id}`)}
         onFolderLongPress={(folder) =>
           setDialog({ type: 'menu', item: folder, kind: 'folder' })
         }
         onNoteLongPress={(note) =>
           setDialog({ type: 'menu', item: note, kind: 'note' })
+        }
+        onFileLongPress={(file) =>
+          setDialog({ type: 'menu', item: file, kind: 'file' })
         }
         refreshing={loading}
         onRefresh={() => {
@@ -204,18 +320,20 @@ export function FolderBrowser({
         }
         emptySubtitle={
           folderId === null
-            ? 'Create a note or folder to start. Everything stays on this phone.'
-            : 'Add a subfolder or note using the + button below.'
+            ? 'Create a note, folder, or import PDFs, images & study files.'
+            : 'Add a subfolder, note, or import study files using the + button.'
         }
         emptyPrimaryLabel="New note"
         onEmptyPrimaryAction={() =>
           setDialog({ type: 'newNote', format: 'markdown' })
         }
         emptySecondaryLabel={
-          folderId === null ? 'Load sample notes' : undefined
+          folderId === null ? 'Load sample notes' : 'Import study files'
         }
         onEmptySecondaryAction={
-          folderId === null ? () => void handleLoadSampleData() : undefined
+          folderId === null
+            ? () => void handleLoadSampleData()
+            : () => void handleImportFiles()
         }
       />
 
@@ -223,7 +341,7 @@ export function FolderBrowser({
         onNewFolder={() => setDialog({ type: 'newFolder' })}
         onNewMarkdownNote={() => setDialog({ type: 'newNote', format: 'markdown' })}
         onNewHtmlNote={() => setDialog({ type: 'newNote', format: 'html' })}
-        onImportFile={() => void handleImportFile()}
+        onImportFile={() => void handleImportFiles()}
       />
 
       <InputDialog
@@ -261,19 +379,17 @@ export function FolderBrowser({
         visible={dialog.type === 'rename'}
         title={dialog.type === 'rename' ? `Rename ${dialog.kind}` : ''}
         initialValue={
-          dialog.type === 'rename'
-            ? dialog.kind === 'folder'
-              ? (dialog.item as Folder).name
-              : (dialog.item as Note).title
-            : ''
+          dialog.type === 'rename' ? getItemTitle(dialog.item, dialog.kind) : ''
         }
         submitLabel="Save"
         onSubmit={async (value) => {
           if (dialog.type === 'rename') {
             if (dialog.kind === 'folder') {
               await renameFolder(dialog.item.id, value);
-            } else {
+            } else if (dialog.kind === 'note') {
               await renameNote(dialog.item.id, value);
+            } else {
+              await renameFile(dialog.item.id, value);
             }
           }
           close();
@@ -309,64 +425,24 @@ export function FolderBrowser({
         onCancel={close}
       />
 
+      <ConfirmDialog
+        visible={dialog.type === 'deleteFile'}
+        title={dialog.type === 'deleteFile' ? `Delete "${dialog.file.name}"?` : ''}
+        message="This permanently removes this file from MindBox. This cannot be undone."
+        onConfirm={async () => {
+          if (dialog.type === 'deleteFile') {
+            await deleteFile(dialog.file.id);
+          }
+          close();
+        }}
+        onCancel={close}
+      />
+
       <ActionMenu
         visible={dialog.type === 'menu'}
         title={menuTitle}
         onClose={close}
-        items={
-          dialog.type === 'menu'
-            ? [
-                {
-                  label: 'Rename',
-                  icon: 'edit-2',
-                  onPress: () => {
-                    if (dialog.type === 'menu') {
-                      setDialog({
-                        type: 'rename',
-                        item: dialog.item,
-                        kind: dialog.kind,
-                      });
-                    }
-                  },
-                },
-                {
-                  label: 'Move to folder',
-                  icon: 'folder',
-                  onPress: () => {
-                    if (dialog.type === 'menu') {
-                      const title =
-                        dialog.kind === 'folder'
-                          ? (dialog.item as Folder).name
-                          : (dialog.item as Note).title;
-                      setDialog({
-                        type: 'move',
-                        id: dialog.item.id,
-                        title,
-                        kind: dialog.kind,
-                      });
-                    }
-                  },
-                },
-                {
-                  label: 'Delete',
-                  icon: 'trash-2',
-                  destructive: true,
-                  onPress: () => {
-                    if (dialog.type === 'menu') {
-                      if (dialog.kind === 'folder') {
-                        void openDeleteFolderDialog(dialog.item as Folder);
-                      } else {
-                        setDialog({
-                          type: 'deleteNote',
-                          note: dialog.item as Note,
-                        });
-                      }
-                    }
-                  },
-                },
-              ]
-            : []
-        }
+        items={buildMenuItems()}
       />
 
       <MovePicker

@@ -16,6 +16,28 @@ export interface Note {
   updatedAt: number;
 }
 
+export type FileKind =
+  | 'pdf'
+  | 'image'
+  | 'word'
+  | 'powerpoint'
+  | 'excel'
+  | 'data'
+  | 'other';
+
+export interface FolderFile {
+  id: string;
+  folderId: string | null;
+  name: string;
+  fileKind: FileKind;
+  extension: string;
+  mimeType: string;
+  localUri: string;
+  sizeBytes: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Highlight {
   id: string;
   noteId: string;

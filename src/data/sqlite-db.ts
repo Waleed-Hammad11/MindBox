@@ -1,7 +1,8 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
-import { Folder, Note, Highlight, SettingKey } from './types';
+import { FileKind, Folder, FolderFile, Note, Highlight, SettingKey } from './types';
 import { MindBoxDB } from './db-interface';
 import { generateId } from './utils';
+import { deleteStoredFile } from './file-storage';
 
 // ── Row types (snake_case from DB) ─────────────────────────
 
@@ -37,6 +38,19 @@ interface HighlightRow {
 interface SettingRow {
   key: string;
   value: string;
+}
+
+interface FileRow {
+  id: string;
+  folder_id: string | null;
+  name: string;
+  file_kind: string;
+  extension: string;
+  mime_type: string;
+  local_uri: string;
+  size_bytes: number;
+  created_at: number;
+  updated_at: number;
 }
 
 interface CountRow {
@@ -81,6 +95,21 @@ function rowToHighlight(row: HighlightRow): Highlight {
     prefix: row.prefix,
     suffix: row.suffix,
     createdAt: row.created_at,
+  };
+}
+
+function rowToFolderFile(row: FileRow): FolderFile {
+  return {
+    id: row.id,
+    folderId: row.folder_id,
+    name: row.name,
+    fileKind: row.file_kind as FileKind,
+    extension: row.extension,
+    mimeType: row.mime_type,
+    localUri: row.local_uri,
+    sizeBytes: row.size_bytes,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -142,6 +171,25 @@ export class SQLiteDB implements MindBoxDB {
         value TEXT NOT NULL
       );
     `);
+
+    await this.db.execAsync(`
+      CREATE TABLE IF NOT EXISTS files (
+        id TEXT PRIMARY KEY,
+        folder_id TEXT,
+        name TEXT NOT NULL,
+        file_kind TEXT NOT NULL,
+        extension TEXT NOT NULL DEFAULT '',
+        mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        local_uri TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+
+    await this.db.execAsync(
+      'CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id);',
+    );
   }
 
   // ── Folders ──────────────────────────────────────────────
@@ -200,6 +248,8 @@ export class SQLiteDB implements MindBoxDB {
 
   async deleteFolder(id: string): Promise<void> {
     const db = this.getDb();
+    const filesToCleanup: string[] = [];
+
     await db.withTransactionAsync(async () => {
       // Collect all descendant folder IDs using recursive CTE
       const descendantRows = await db.getAllAsync<IdRow>(
@@ -214,6 +264,15 @@ export class SQLiteDB implements MindBoxDB {
       const allFolderIds = descendantRows.map((r) => r.id);
 
       for (const folderId of allFolderIds) {
+        const folderFiles = await db.getAllAsync<Pick<FileRow, 'local_uri'>>(
+          'SELECT local_uri FROM files WHERE folder_id = ?',
+          [folderId],
+        );
+        for (const f of folderFiles) {
+          filesToCleanup.push(f.local_uri);
+        }
+        await db.runAsync('DELETE FROM files WHERE folder_id = ?', [folderId]);
+
         // Delete highlights for notes in this folder
         await db.runAsync(
           `DELETE FROM highlights WHERE note_id IN (
@@ -227,6 +286,8 @@ export class SQLiteDB implements MindBoxDB {
         await db.runAsync('DELETE FROM folders WHERE id = ?', [folderId]);
       }
     });
+
+    await Promise.all(filesToCleanup.map((uri) => deleteStoredFile(uri)));
   }
 
   async getFolderPath(id: string): Promise<Folder[]> {
@@ -271,7 +332,7 @@ export class SQLiteDB implements MindBoxDB {
 
   async getFolderChildCounts(
     id: string,
-  ): Promise<{ folders: number; notes: number }> {
+  ): Promise<{ folders: number; notes: number; files: number }> {
     const db = this.getDb();
     const folderCount = await db.getFirstAsync<CountRow>(
       'SELECT COUNT(*) AS count FROM folders WHERE parent_id = ?',
@@ -281,9 +342,14 @@ export class SQLiteDB implements MindBoxDB {
       'SELECT COUNT(*) AS count FROM notes WHERE folder_id = ?',
       [id],
     );
+    const fileCount = await db.getFirstAsync<CountRow>(
+      'SELECT COUNT(*) AS count FROM files WHERE folder_id = ?',
+      [id],
+    );
     return {
       folders: folderCount?.count ?? 0,
       notes: noteCount?.count ?? 0,
+      files: fileCount?.count ?? 0,
     };
   }
 
@@ -380,6 +446,110 @@ export class SQLiteDB implements MindBoxDB {
       [pattern, pattern],
     );
     return rows.map(rowToNote);
+  }
+
+  // ── Files ────────────────────────────────────────────────
+
+  async getFiles(folderId: string | null): Promise<FolderFile[]> {
+    const db = this.getDb();
+    let rows: FileRow[];
+    if (folderId === null) {
+      rows = await db.getAllAsync<FileRow>(
+        'SELECT * FROM files WHERE folder_id IS NULL ORDER BY updated_at DESC',
+      );
+    } else {
+      rows = await db.getAllAsync<FileRow>(
+        'SELECT * FROM files WHERE folder_id = ? ORDER BY updated_at DESC',
+        [folderId],
+      );
+    }
+    return rows.map(rowToFolderFile);
+  }
+
+  async getFile(id: string): Promise<FolderFile | null> {
+    const db = this.getDb();
+    const row = await db.getFirstAsync<FileRow>(
+      'SELECT * FROM files WHERE id = ?',
+      [id],
+    );
+    return row ? rowToFolderFile(row) : null;
+  }
+
+  async createFile(
+    file: Omit<FolderFile, 'id' | 'createdAt' | 'updatedAt'>,
+  ): Promise<FolderFile> {
+    const db = this.getDb();
+    const now = Date.now();
+    const id = generateId();
+    await db.runAsync(
+      `INSERT INTO files (id, folder_id, name, file_kind, extension, mime_type, local_uri, size_bytes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        file.folderId,
+        file.name,
+        file.fileKind,
+        file.extension,
+        file.mimeType,
+        file.localUri,
+        file.sizeBytes,
+        now,
+        now,
+      ],
+    );
+    return { ...file, id, createdAt: now, updatedAt: now };
+  }
+
+  async updateFile(
+    id: string,
+    updates: Partial<Pick<FolderFile, 'name' | 'folderId'>>,
+  ): Promise<void> {
+    const db = this.getDb();
+    const setClauses: string[] = [];
+    const values: (string | number | null)[] = [];
+
+    if (updates.name !== undefined) {
+      setClauses.push('name = ?');
+      values.push(updates.name);
+    }
+    if (updates.folderId !== undefined) {
+      setClauses.push('folder_id = ?');
+      values.push(updates.folderId);
+    }
+
+    if (setClauses.length === 0) return;
+    setClauses.push('updated_at = ?');
+    values.push(Date.now());
+    values.push(id);
+
+    await db.runAsync(
+      `UPDATE files SET ${setClauses.join(', ')} WHERE id = ?`,
+      values,
+    );
+  }
+
+  async deleteFile(id: string): Promise<void> {
+    const db = this.getDb();
+    const existing = await db.getFirstAsync<Pick<FileRow, 'local_uri'>>(
+      'SELECT local_uri FROM files WHERE id = ?',
+      [id],
+    );
+    await db.runAsync('DELETE FROM files WHERE id = ?', [id]);
+    if (existing?.local_uri) {
+      await deleteStoredFile(existing.local_uri);
+    }
+  }
+
+  async searchFiles(query: string): Promise<FolderFile[]> {
+    const db = this.getDb();
+    const pattern = `%${query}%`;
+    const rows = await db.getAllAsync<FileRow>(
+      `SELECT * FROM files
+       WHERE name LIKE ? COLLATE NOCASE OR extension LIKE ? COLLATE NOCASE OR file_kind LIKE ? COLLATE NOCASE
+       ORDER BY updated_at DESC`,
+      [pattern, pattern, pattern],
+    );
+    return rows.map(rowToFolderFile);
   }
 
   // ── Highlights ───────────────────────────────────────────

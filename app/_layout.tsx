@@ -16,16 +16,21 @@ import { ThemeProvider, darkTheme, getThemeByMode } from '../src/theme';
 import { getDB, initializeDB, useFolderStore, useSettingsStore } from '../src/state';
 import {
   consumeNativePendingShare,
-  handleIncomingSharePayload,
-  handleIncomingUrl,
+  discardShareBatch,
+  handleIncomingShareBatch,
   isFileShareUrl,
+  normalizeShareItems,
   type IncomingSharePayload,
 } from '../src/data/intent-handler';
+import { MovePicker } from '../src/components';
 
 export default function RootLayout() {
   const router = useRouter();
   const [dbReady, setDbReady] = useState(false);
   const { theme, loaded, loadSettings } = useSettingsStore();
+  const [pendingShare, setPendingShare] = useState<IncomingSharePayload | null>(
+    null,
+  );
   const processingShareRef = useRef(false);
 
   useEffect(() => {
@@ -41,44 +46,54 @@ export default function RootLayout() {
     };
   }, [loadSettings]);
 
-  const processSharePayload = useCallback(
-    async (payload: IncomingSharePayload | null) => {
-      if (!payload || processingShareRef.current) return;
-      processingShareRef.current = true;
-      try {
-        const note = await handleIncomingSharePayload(getDB(), payload, null);
-        if (note) {
-          await useFolderStore.getState().refresh();
-          router.push(`/note/${note.id}?imported=1`);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to open shared file.';
-        Alert.alert('Cannot open file', msg);
-      } finally {
-        processingShareRef.current = false;
-      }
-    },
-    [router],
-  );
+  const queueSharePayload = useCallback((payload: IncomingSharePayload | null) => {
+    if (!payload) return;
+    if (payload.error) {
+      Alert.alert('Cannot open file', payload.error);
+      return;
+    }
+    const items = normalizeShareItems(payload);
+    if (items.length === 0) return;
+    setPendingShare(payload);
+  }, []);
 
-  const processUrl = useCallback(
-    async (url: string | null) => {
-      if (!url || !isFileShareUrl(url) || processingShareRef.current) return;
+  const handleConfirmImportFolder = useCallback(
+    async (targetFolderId: string | null) => {
+      if (!pendingShare || processingShareRef.current) return;
+      const payloadToImport = pendingShare;
+      setPendingShare(null);
       processingShareRef.current = true;
       try {
-        const note = await handleIncomingUrl(getDB(), url, null);
-        if (note) {
-          await useFolderStore.getState().refresh();
-          router.push(`/note/${note.id}?imported=1`);
+        const imported = await handleIncomingShareBatch(
+          getDB(),
+          payloadToImport,
+          targetFolderId,
+        );
+        if (imported.length === 0) return;
+
+        await useFolderStore.getState().loadFolder(targetFolderId);
+
+        if (imported.length === 1) {
+          const single = imported[0];
+          if (single.kind === 'note') {
+            router.push(`/note/${single.note.id}?imported=1`);
+          } else {
+            router.push(`/file/${single.file.id}?imported=1`);
+          }
+        } else if (targetFolderId) {
+          router.push(`/folder/${targetFolderId}`);
+        } else {
+          router.replace('/');
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to open shared file.';
-        Alert.alert('Cannot open file', msg);
+        const msg =
+          err instanceof Error ? err.message : 'Unable to save shared file(s).';
+        Alert.alert('Import failed', msg);
       } finally {
         processingShareRef.current = false;
       }
     },
-    [router],
+    [pendingShare, router],
   );
 
   useEffect(() => {
@@ -90,13 +105,13 @@ export default function RootLayout() {
       const nativeShare = await consumeNativePendingShare();
       if (!active) return;
       if (nativeShare) {
-        await processSharePayload(nativeShare);
+        queueSharePayload(nativeShare);
         return;
       }
       const initialUrl = await Linking.getInitialURL();
       if (!active) return;
       if (initialUrl && isFileShareUrl(initialUrl)) {
-        await processUrl(initialUrl);
+        queueSharePayload({ uri: initialUrl });
       }
     };
 
@@ -107,19 +122,21 @@ export default function RootLayout() {
         ? DeviceEventEmitter.addListener(
             'MindBoxShareReceived',
             (payload: IncomingSharePayload) => {
-              void processSharePayload(payload);
+              queueSharePayload(payload);
             },
           )
         : null;
 
     const urlSub = Linking.addEventListener('url', ({ url }) => {
-      void processUrl(url);
+      if (isFileShareUrl(url)) {
+        queueSharePayload({ uri: url });
+      }
     });
 
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && Platform.OS === 'android') {
         void consumeNativePendingShare().then((payload) => {
-          if (payload) void processSharePayload(payload);
+          if (payload) queueSharePayload(payload);
         });
       }
     });
@@ -130,7 +147,7 @@ export default function RootLayout() {
       urlSub.remove();
       appStateSub.remove();
     };
-  }, [dbReady, loaded, processSharePayload, processUrl]);
+  }, [dbReady, loaded, queueSharePayload]);
 
   if (!dbReady || !loaded) {
     return (
@@ -143,6 +160,11 @@ export default function RootLayout() {
   }
 
   const activeTheme = getThemeByMode(theme);
+  const pendingItems = normalizeShareItems(pendingShare);
+  const pendingTitle =
+    pendingItems.length === 1
+      ? `Save "${pendingItems[0].fileName || 'shared item'}" to folder...`
+      : `Save ${pendingItems.length} shared files to folder...`;
 
   return (
     <SafeAreaProvider>
@@ -162,7 +184,20 @@ export default function RootLayout() {
           <Stack.Screen name="search" options={{ presentation: 'modal' }} />
           <Stack.Screen name="note/[id]/index" />
           <Stack.Screen name="note/[id]/edit" />
+          <Stack.Screen name="file/[id]" />
         </Stack>
+
+        <MovePicker
+          visible={pendingShare !== null && pendingItems.length > 0}
+          titleOverride={pendingTitle}
+          confirmLabel="Save here"
+          excludeIds={[]}
+          onSelect={(folderId) => void handleConfirmImportFolder(folderId)}
+          onCancel={() => {
+            discardShareBatch(pendingShare);
+            setPendingShare(null);
+          }}
+        />
       </ThemeProvider>
     </SafeAreaProvider>
   );

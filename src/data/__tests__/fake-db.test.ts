@@ -95,4 +95,40 @@ describe('FakeDB (MindBoxDB contract)', () => {
     expect(await db.getSetting('font_size')).toBe('120');
     expect(await db.getSetting('direction')).toBe('rtl');
   });
+
+  it('creates, searches, counts, moves, and cascade-deletes study files', async () => {
+    const studyFolder = await db.createFolder('Physics', null);
+    const pdf = await db.createFile({
+      folderId: studyFolder.id,
+      name: 'Mechanics Chapter 1',
+      fileKind: 'pdf',
+      extension: '.pdf',
+      mimeType: 'application/pdf',
+      localUri: 'file:///docs/mech1.pdf',
+      sizeBytes: 2048,
+    });
+    const ppt = await db.createFile({
+      folderId: studyFolder.id,
+      name: 'Optics Slides',
+      fileKind: 'powerpoint',
+      extension: '.pptx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      localUri: 'file:///docs/optics.pptx',
+      sizeBytes: 4096,
+    });
+
+    const counts = await db.getFolderChildCounts(studyFolder.id);
+    expect(counts).toEqual({ folders: 0, notes: 0, files: 2 });
+
+    const matches = await db.searchFiles('optics');
+    expect(matches.map((f) => f.id)).toEqual([ppt.id]);
+
+    await db.updateFile(pdf.id, { name: 'Mechanics Renamed', folderId: null });
+    expect((await db.getFiles(null)).map((f) => f.id)).toEqual([pdf.id]);
+    expect((await db.getFile(pdf.id))?.name).toBe('Mechanics Renamed');
+
+    await db.deleteFolder(studyFolder.id);
+    expect(await db.getFile(ppt.id)).toBeNull();
+    expect(await db.getFile(pdf.id)).not.toBeNull();
+  });
 });

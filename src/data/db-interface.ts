@@ -1,4 +1,4 @@
-import { Folder, Note, Highlight, SettingKey } from './types';
+import { Folder, FolderFile, Note, Highlight, SettingKey } from './types';
 
 export interface MindBoxDB {
   initialize(): Promise<void>;
@@ -13,7 +13,7 @@ export interface MindBoxDB {
   getFolderPath(id: string): Promise<Folder[]>;
   getAllFolders(): Promise<Folder[]>;
   getSubfolderIds(id: string): Promise<string[]>;
-  getFolderChildCounts(id: string): Promise<{ folders: number; notes: number }>;
+  getFolderChildCounts(id: string): Promise<{ folders: number; notes: number; files: number }>;
 
   // Notes
   getNotes(folderId: string | null): Promise<Note[]>;
@@ -22,6 +22,14 @@ export interface MindBoxDB {
   updateNote(id: string, updates: Partial<Pick<Note, 'title' | 'content' | 'folderId'>>): Promise<void>;
   deleteNote(id: string): Promise<void>;
   searchNotes(query: string): Promise<Note[]>;
+
+  // Files (PDF, Images, Word, PowerPoint, Excel, etc.)
+  getFiles(folderId: string | null): Promise<FolderFile[]>;
+  getFile(id: string): Promise<FolderFile | null>;
+  createFile(file: Omit<FolderFile, 'id' | 'createdAt' | 'updatedAt'>): Promise<FolderFile>;
+  updateFile(id: string, updates: Partial<Pick<FolderFile, 'name' | 'folderId'>>): Promise<void>;
+  deleteFile(id: string): Promise<void>;
+  searchFiles(query: string): Promise<FolderFile[]>;
 
   // Highlights
   getHighlights(noteId: string): Promise<Highlight[]>;

@@ -123,6 +123,17 @@ export function buildReaderScript(
     postToApp({ type: 'LINK_TAPPED', url: href });
   });
 
+  document.addEventListener('change', function (e) {
+    var cb = e.target;
+    if (!cb || cb.tagName !== 'INPUT' || cb.type !== 'checkbox') return;
+    var li = cb.closest ? cb.closest('li.task[data-task-index]') : null;
+    if (!li) return;
+    var taskIndex = parseInt(li.getAttribute('data-task-index'), 10);
+    if (isNaN(taskIndex)) return;
+    li.classList.toggle('task-done', !!cb.checked);
+    postToApp({ type: 'TOGGLE_CHECKBOX', taskIndex: taskIndex, checked: !!cb.checked });
+  });
+
   function applyDirection(dir) {
     var root = document.documentElement;
     root.setAttribute('dir', dir);
@@ -184,7 +195,16 @@ export function buildReaderScript(
     } catch (_) {}
   });
 
+  function enableInteractiveTasks() {
+    var inputs = document.querySelectorAll('#note-body li.task[data-task-index] input[type="checkbox"]');
+    for (var i = 0; i < inputs.length; i++) {
+      inputs[i].disabled = false;
+      inputs[i].removeAttribute('disabled');
+    }
+  }
+
   function onInit() {
+    enableInteractiveTasks();
     applyHighlights(currentHighlights);
     postToApp({ type: 'TOC', headings: collectHeadings() });
     restoreScroll(${safeRatio});

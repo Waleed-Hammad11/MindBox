@@ -41,4 +41,5 @@ export type ReaderToAppMessage =
   | { type: 'SELECTION_CLEARED' }
   | { type: 'HIGHLIGHT_TAPPED'; highlightId: string; color: HighlightColor }
   | { type: 'COPY_CODE'; code: string }
-  | { type: 'LINK_TAPPED'; url: string };
+  | { type: 'LINK_TAPPED'; url: string }
+  | { type: 'TOGGLE_CHECKBOX'; taskIndex: number; checked: boolean };

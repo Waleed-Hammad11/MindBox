@@ -242,3 +242,52 @@ export function applyToolbarAction(
 
   return toggleLinePrefix(content, selection, LINE_PREFIX_CONFIG[action]);
 }
+
+/**
+ * Toggles the N-th Markdown task list checkbox (`- [ ]`, `* [ ]`, `1. [ ]`) in `content`,
+ * skipping fenced code blocks (``` or ~~~). Returns updated Markdown content.
+ */
+export function toggleMarkdownTask(
+  content: string,
+  taskIndex: number,
+  checked: boolean,
+): string {
+  if (taskIndex < 0) return content;
+
+  const lines = content.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let currentTask = 0;
+  let updated = false;
+
+  const nextLines = lines.map((line) => {
+    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker;
+      } else if (fenceChar === marker) {
+        inFence = false;
+        fenceChar = '';
+      }
+      return line;
+    }
+
+    if (inFence || updated) return line;
+
+    const taskMatch = line.match(/^(\s*(?:[-*+]|\d+\.)\s+)\[([ xX])\](\s|$)/);
+    if (!taskMatch) return line;
+
+    if (currentTask === taskIndex) {
+      updated = true;
+      const mark = checked ? 'x' : ' ';
+      return `${taskMatch[1]}[${mark}]${line.slice(taskMatch[1].length + 3)}`;
+    }
+
+    currentTask++;
+    return line;
+  });
+
+  return updated ? nextLines.join('\n') : content;
+}

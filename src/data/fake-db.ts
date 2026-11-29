@@ -1,6 +1,7 @@
-import { Folder, Note, Highlight, SettingKey } from './types';
+import { Folder, FolderFile, Note, Highlight, SettingKey } from './types';
 import { MindBoxDB } from './db-interface';
 import { generateId } from './utils';
+import { deleteStoredFile } from './file-storage';
 
 export interface FakeDBOptions {
   storageKey?: string;
@@ -9,6 +10,7 @@ export interface FakeDBOptions {
 interface SerializedFakeDB {
   folders: Folder[];
   notes: Note[];
+  files?: FolderFile[];
   highlights: Highlight[];
   settings: [SettingKey, string][];
 }
@@ -16,6 +18,7 @@ interface SerializedFakeDB {
 export class FakeDB implements MindBoxDB {
   private folders = new Map<string, Folder>();
   private notes = new Map<string, Note>();
+  private files = new Map<string, FolderFile>();
   private highlights = new Map<string, Highlight>();
   private settings = new Map<SettingKey, string>();
   private readonly storageKey?: string;
@@ -30,6 +33,7 @@ export class FakeDB implements MindBoxDB {
       const payload: SerializedFakeDB = {
         folders: Array.from(this.folders.values()),
         notes: Array.from(this.notes.values()),
+        files: Array.from(this.files.values()),
         highlights: Array.from(this.highlights.values()),
         settings: Array.from(this.settings.entries()),
       };
@@ -47,6 +51,7 @@ export class FakeDB implements MindBoxDB {
       const parsed = JSON.parse(raw) as Partial<SerializedFakeDB>;
       this.folders = new Map((parsed.folders ?? []).map((f) => [f.id, f]));
       this.notes = new Map((parsed.notes ?? []).map((n) => [n.id, n]));
+      this.files = new Map((parsed.files ?? []).map((f) => [f.id, f]));
       this.highlights = new Map((parsed.highlights ?? []).map((h) => [h.id, h]));
       this.settings = new Map(parsed.settings ?? []);
     } catch {
@@ -98,8 +103,17 @@ export class FakeDB implements MindBoxDB {
     // Recursively collect all subfolder ids
     const idsToDelete = await this.getSubfolderIds(id);
     idsToDelete.push(id);
+    const urisToCleanup: string[] = [];
 
     for (const folderId of idsToDelete) {
+      const files = Array.from(this.files.values()).filter(
+        (f) => f.folderId === folderId,
+      );
+      for (const file of files) {
+        urisToCleanup.push(file.localUri);
+        this.files.delete(file.id);
+      }
+
       // Delete all notes in this folder and their highlights
       const notes = Array.from(this.notes.values()).filter(
         (n) => n.folderId === folderId,
@@ -116,6 +130,7 @@ export class FakeDB implements MindBoxDB {
       this.folders.delete(folderId);
     }
     this.persist();
+    await Promise.all(urisToCleanup.map((uri) => deleteStoredFile(uri)));
   }
 
   async getFolderPath(id: string): Promise<Folder[]> {
@@ -149,14 +164,17 @@ export class FakeDB implements MindBoxDB {
 
   async getFolderChildCounts(
     id: string,
-  ): Promise<{ folders: number; notes: number }> {
+  ): Promise<{ folders: number; notes: number; files: number }> {
     const folders = Array.from(this.folders.values()).filter(
       (f) => f.parentId === id,
     ).length;
     const notes = Array.from(this.notes.values()).filter(
       (n) => n.folderId === id,
     ).length;
-    return { folders, notes };
+    const files = Array.from(this.files.values()).filter(
+      (f) => f.folderId === id,
+    ).length;
+    return { folders, notes, files };
   }
 
   // ── Notes ────────────────────────────────────────────────
@@ -219,6 +237,64 @@ export class FakeDB implements MindBoxDB {
         (n) =>
           n.title.toLowerCase().includes(lower) ||
           n.content.toLowerCase().includes(lower),
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  // ── Files ────────────────────────────────────────────────
+
+  async getFiles(folderId: string | null): Promise<FolderFile[]> {
+    return Array.from(this.files.values())
+      .filter((f) => f.folderId === folderId)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async getFile(id: string): Promise<FolderFile | null> {
+    return this.files.get(id) ?? null;
+  }
+
+  async createFile(
+    file: Omit<FolderFile, 'id' | 'createdAt' | 'updatedAt'>,
+  ): Promise<FolderFile> {
+    const now = Date.now();
+    const record: FolderFile = {
+      ...file,
+      id: generateId(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.files.set(record.id, record);
+    this.persist();
+    return record;
+  }
+
+  async updateFile(
+    id: string,
+    updates: Partial<Pick<FolderFile, 'name' | 'folderId'>>,
+  ): Promise<void> {
+    const file = this.files.get(id);
+    if (!file) return;
+    this.files.set(id, { ...file, ...updates, updatedAt: Date.now() });
+    this.persist();
+  }
+
+  async deleteFile(id: string): Promise<void> {
+    const existing = this.files.get(id);
+    this.files.delete(id);
+    this.persist();
+    if (existing?.localUri) {
+      await deleteStoredFile(existing.localUri);
+    }
+  }
+
+  async searchFiles(query: string): Promise<FolderFile[]> {
+    const lower = query.toLowerCase();
+    return Array.from(this.files.values())
+      .filter(
+        (f) =>
+          f.name.toLowerCase().includes(lower) ||
+          f.extension.toLowerCase().includes(lower) ||
+          f.fileKind.toLowerCase().includes(lower),
       )
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }

@@ -2,14 +2,21 @@ import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import type { MindBoxDB } from './db-interface';
-import type { Note } from './types';
+import {
+  classifyFile,
+  persistAttachmentFile,
+  stripFileExtension,
+} from './file-storage';
+import type { FolderFile, Note } from './types';
 
-export const LARGE_FILE_BYTES = 1024 * 1024; // 1 MB
-export const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const LARGE_FILE_BYTES = 1024 * 1024; // 1 MB for text notes
+export const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for text notes
+export const LARGE_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB for binary attachments
+export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // 100 MB max attachment
 
 const HTML_EXTENSIONS = new Set(['.html', '.htm', '.xhtml']);
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.txt']);
-const ALL_SUPPORTED_EXTENSIONS = new Set([
+const ALL_SUPPORTED_TEXT_EXTENSIONS = new Set([
   ...HTML_EXTENSIONS,
   ...MARKDOWN_EXTENSIONS,
 ]);
@@ -24,7 +31,7 @@ function getExtension(name: string): string {
 }
 
 /**
- * Detects whether an imported file should be stored as 'markdown' or 'html'
+ * Detects whether an imported text file should be stored as 'markdown' or 'html'
  * using its filename extension first, falling back to content inspection.
  */
 export function detectFormatFromFilename(
@@ -60,7 +67,7 @@ export function extractTitleFromFilename(fileName: string): string {
   let base = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
 
   const ext = getExtension(base);
-  if (ext && ALL_SUPPORTED_EXTENSIONS.has(ext)) {
+  if (ext && ALL_SUPPORTED_TEXT_EXTENSIONS.has(ext)) {
     base = base.slice(0, -ext.length);
   }
 
@@ -81,17 +88,19 @@ export function isSupportedTextDocument(
   }
 
   const ext = getExtension(fileName);
-  if (ALL_SUPPORTED_EXTENSIONS.has(ext)) return true;
+  if (ALL_SUPPORTED_TEXT_EXTENSIONS.has(ext)) return true;
 
   const normalizedMime = (mimeType ?? '').toLowerCase().split(';')[0].trim();
   if (
-    normalizedMime.startsWith('text/') ||
-    normalizedMime === 'application/xhtml+xml'
+    normalizedMime === 'text/markdown' ||
+    normalizedMime === 'text/x-markdown' ||
+    normalizedMime === 'text/html' ||
+    normalizedMime === 'application/xhtml+xml' ||
+    normalizedMime === 'text/plain'
   ) {
     return true;
   }
 
-  // Allow files without a recognized extension when MIME is generic/missing and content is non-binary text.
   if (
     (!ext || ext === '') &&
     (!normalizedMime || normalizedMime === 'application/octet-stream') &&
@@ -177,7 +186,7 @@ export interface ImportedNoteResult {
 }
 
 /**
- * Validates raw file content, detects Markdown vs HTML, and saves it as a new MindBox note.
+ * Validates raw text file content, detects Markdown vs HTML, and saves it as a Note.
  */
 export async function importFileContent(
   db: MindBoxDB,
@@ -191,7 +200,7 @@ export async function importFileContent(
   }
 
   if (!isSupportedTextDocument(fileName, mimeType, content)) {
-    throw new Error('Unsupported file format. Please choose a .md, .html, or .txt file.');
+    throw new Error('Unsupported text file format.');
   }
 
   if (!content.trim()) {
@@ -221,7 +230,7 @@ export interface ImportUriParams {
 }
 
 /**
- * Reads a file from a URI (file://, content://, blob:) and imports it into MindBox.
+ * Reads a text note file from a URI (file://, content://, blob:) and imports it as a Note.
  */
 export async function importFileFromUri(
   db: MindBoxDB,
@@ -241,12 +250,146 @@ export async function importFileFromUri(
   });
 }
 
+export type ImportedItemResult =
+  | {
+      kind: 'note';
+      note: Note;
+      fileName: string;
+      isLarge: boolean;
+    }
+  | {
+      kind: 'file';
+      file: FolderFile;
+      fileName: string;
+      isLarge: boolean;
+    };
+
+/**
+ * Imports ANY study file (Markdown, HTML, PDF, Image, Word, PowerPoint, Excel, CSV, etc.):
+ * - Markdown/HTML/plain-text notes -> stored in `notes` table (editable + highlightable)
+ * - Binary/Office/PDF/Image/Data files -> copied into permanent storage + stored in `files` table
+ */
+export async function importAnyFileFromUri(
+  db: MindBoxDB,
+  params: ImportUriParams & { textContent?: string | null },
+): Promise<ImportedItemResult> {
+  const classified = classifyFile(params.fileName, params.mimeType);
+
+  if (classified.category === 'note') {
+    const content =
+      params.textContent !== undefined && params.textContent !== null
+        ? params.textContent
+        : await readFileContent(params.uri, params.webFile);
+
+    const res = await importFileContent(db, {
+      content,
+      fileName: params.fileName,
+      folderId: params.folderId,
+      mimeType: params.mimeType,
+      size: params.size,
+    });
+    return {
+      kind: 'note',
+      note: res.note,
+      fileName: params.fileName,
+      isLarge: res.isLarge,
+    };
+  }
+
+  if (params.size !== undefined && params.size > MAX_ATTACHMENT_BYTES) {
+    throw new Error('File is too large to import (maximum 100 MB).');
+  }
+
+  const persisted = await persistAttachmentFile({
+    sourceUri: params.uri,
+    fileName: params.fileName,
+    mimeType: params.mimeType,
+    sizeBytes: params.size,
+    webBlob: params.webFile,
+  });
+
+  if (persisted.sizeBytes > MAX_ATTACHMENT_BYTES) {
+    throw new Error('File is too large to import (maximum 100 MB).');
+  }
+
+  const cleanName = stripFileExtension(params.fileName);
+  const createdFile = await db.createFile({
+    folderId: params.folderId,
+    name: cleanName,
+    fileKind: persisted.fileKind,
+    extension: persisted.extension,
+    mimeType: persisted.mimeType,
+    localUri: persisted.localUri,
+    sizeBytes: persisted.sizeBytes,
+  });
+
+  return {
+    kind: 'file',
+    file: createdFile,
+    fileName: params.fileName,
+    isLarge: persisted.sizeBytes >= LARGE_ATTACHMENT_BYTES,
+  };
+}
+
+export type PickAndImportFilesResult =
+  | { canceled: true }
+  | {
+      canceled: false;
+      items: ImportedItemResult[];
+      errors: string[];
+    };
+
+/**
+ * Opens the system Document Picker allowing multi-selection of ANY study file
+ * (.md, .html, .pdf, images, Word, PowerPoint, Excel, CSV, etc.) into the target folder.
+ */
+export async function pickAndImportFiles(
+  db: MindBoxDB,
+  folderId: string | null,
+): Promise<PickAndImportFilesResult> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: ['*/*'],
+    copyToCacheDirectory: true,
+    multiple: true,
+  });
+
+  if (result.canceled || !result.assets || result.assets.length === 0) {
+    return { canceled: true };
+  }
+
+  const items: ImportedItemResult[] = [];
+  const errors: string[] = [];
+
+  for (const asset of result.assets) {
+    try {
+      const imported = await importAnyFileFromUri(db, {
+        uri: asset.uri,
+        fileName: asset.name || 'Imported File',
+        folderId,
+        mimeType: asset.mimeType,
+        size: asset.size,
+        webFile: asset.file,
+      });
+      items.push(imported);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to import file.';
+      errors.push(`${asset.name || 'File'}: ${msg}`);
+    }
+  }
+
+  if (items.length === 0 && errors.length > 0) {
+    throw new Error(errors.join('\n'));
+  }
+
+  return { canceled: false, items, errors };
+}
+
 export type PickAndImportResult =
   | { canceled: true }
   | { canceled: false; note: Note; fileName: string; isLarge: boolean };
 
 /**
- * Opens the system Document Picker for Markdown / HTML / text files and imports the selected file.
+ * Legacy single-note helper retained for existing tests & callers.
  */
 export async function pickAndImportFile(
   db: MindBoxDB,
