@@ -40,3 +40,8 @@ yarn-error.*
 /ios
 /android
 *.apk
+
+# internal docs
+docs/
+MINDBOX_REQUIREMENTS*.md
+MINDBOX_TEAM_PLAN*.md
