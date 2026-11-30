@@ -163,6 +163,20 @@ jobs:
             adb install --no-incremental "${PREVIOUS_APK:-MindBox.apk}"
             adb install --no-incremental -r MindBox.apk
 
+      - name: Test 32-bit ARM install and update on Android 11
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86
+          avd-name: mindbox-arm32
+          script: |
+            adb install --no-incremental --abi armeabi-v7a MindBox.apk
+            adb uninstall com.mindbox.app
+            adb install --no-incremental --abi armeabi-v7a "${PREVIOUS_APK:-MindBox.apk}"
+            adb install --no-incremental -r --abi armeabi-v7a MindBox.apk
+            adb shell dumpsys package com.mindbox.app | grep -F 'primaryCpuAbi=armeabi-v7a'
+
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
@@ -173,7 +187,7 @@ jobs:
 
             **SHA256:** `${{ needs.build-apk.outputs.sha256 }}`
 
-            **Install:** Download `MindBox.apk`, enable "Install unknown apps" for your browser/file manager, then open the APK.
+            **Install:** [Download MindBox.apk](${{ github.server_url }}/${{ github.repository }}/releases/download/latest-apk/MindBox.apk?sha256=${{ needs.build-apk.outputs.sha256 }}), enable "Install unknown apps" for your browser/file manager, then open the APK.
           files: MindBox.apk
           make_latest: true
           fail_on_unmatched_files: true
