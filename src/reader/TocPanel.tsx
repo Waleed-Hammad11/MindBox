@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  FlatList,
   Modal,
   View,
   Text,
   TouchableOpacity,
-  ScrollView,
   useWindowDimensions,
   StyleSheet,
 } from 'react-native';
@@ -16,6 +16,12 @@ import { useTheme } from '../theme';
 import { buildTocTree, type TocTreeNode } from '../domain/markdown';
 import type { TocHeading } from './bridge';
 
+export interface FlatTocRow {
+  heading: TocHeading;
+  hasChildren: boolean;
+  isCollapsed: boolean;
+}
+
 interface TocPanelProps {
   visible: boolean;
   headings: TocHeading[];
@@ -23,6 +29,38 @@ interface TocPanelProps {
   onSelectHeading: (headingId: string) => void;
   onCopySection: (headingId: string) => void;
   onClose: () => void;
+  unsupportedModeReason?: string | null;
+  feedbackText?: string | null;
+}
+
+export function flattenVisibleTocNodes(
+  nodes: TocTreeNode[],
+  maxDepth: 1 | 2 | 3,
+  collapsed: Record<string, boolean>,
+): FlatTocRow[] {
+  const rows: FlatTocRow[] = [];
+
+  const walk = (list: TocTreeNode[]) => {
+    for (const node of list) {
+      if (node.heading.level > maxDepth) continue;
+      const visibleChildren = node.children.filter(
+        (child) => child.heading.level <= maxDepth,
+      );
+      const hasChildren = visibleChildren.length > 0;
+      const isCollapsed = Boolean(collapsed[node.heading.id]);
+      rows.push({
+        heading: node.heading,
+        hasChildren,
+        isCollapsed,
+      });
+      if (hasChildren && !isCollapsed) {
+        walk(visibleChildren);
+      }
+    }
+  };
+
+  walk(nodes);
+  return rows;
 }
 
 function findVisibleActiveId(
@@ -77,18 +115,40 @@ export function TocPanel({
   onSelectHeading,
   onCopySection,
   onClose,
+  unsupportedModeReason,
+  feedbackText,
 }: TocPanelProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
 
+  const [rendered, setRendered] = useState(visible);
   const [maxDepth, setMaxDepth] = useState<1 | 2 | 3>(3);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [drawerWidth, setDrawerWidth] = useState(310);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [localFeedback, setLocalFeedback] = useState<string | null>(null);
+
   const slideAnim = useRef(new Animated.Value(0)).current;
+  const flatListRef = useRef<FlatList<FlatTocRow> | null>(null);
+  const renderedRef = useRef(visible);
+  const didScrollOnOpenRef = useRef(false);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const drawerWidth = Math.max(250, Math.min(360, Math.round(screenWidth * 0.84)));
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (visible) {
+      didScrollOnOpenRef.current = false;
+      renderedRef.current = true;
+      setRendered(true);
       slideAnim.setValue(0);
       Animated.timing(slideAnim, {
         toValue: 1,
@@ -96,6 +156,20 @@ export function TocPanel({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
+    } else if (renderedRef.current) {
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 190,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          renderedRef.current = false;
+          setRendered(false);
+          setLocalFeedback(null);
+          setCopiedId(null);
+        }
+      });
     }
   }, [visible, slideAnim]);
 
@@ -107,14 +181,36 @@ export function TocPanel({
     [tree, activeHeadingId, maxDepth, collapsed],
   );
 
-  const clampedWidth = Math.max(
-    180,
-    Math.min(Math.min(640, screenWidth - 28), drawerWidth),
+  const flatRows = useMemo(
+    () => flattenVisibleTocNodes(tree, maxDepth, collapsed),
+    [tree, maxDepth, collapsed],
   );
+
+  useEffect(() => {
+    if (!visible || !rendered || didScrollOnOpenRef.current || !effectiveActiveId) {
+      return;
+    }
+    const activeIndex = flatRows.findIndex(
+      (row) => row.heading.id === effectiveActiveId,
+    );
+    if (activeIndex < 0) {
+      didScrollOnOpenRef.current = true;
+      return;
+    }
+    didScrollOnOpenRef.current = true;
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      flatListRef.current?.scrollToIndex({
+        index: activeIndex,
+        viewPosition: activeIndex === 0 ? 0 : 0.3,
+        animated: false,
+      });
+    }, 60);
+  }, [visible, rendered, effectiveActiveId, flatRows]);
 
   const translateX = slideAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-clampedWidth, 0],
+    outputRange: [-drawerWidth, 0],
   });
 
   const getLevelColor = (level: 1 | 2 | 3) => {
@@ -137,96 +233,37 @@ export function TocPanel({
     setCollapsed({});
   };
 
-  const renderNodes = (nodes: TocTreeNode[]) => {
-    return nodes.map((node) => {
-      const { heading, children } = node;
-      if (heading.level > maxDepth) return null;
-
-      const visibleChildren = children.filter(
-        (c) => c.heading.level <= maxDepth,
-      );
-      const hasChildren = visibleChildren.length > 0;
-      const isCollapsed = Boolean(collapsed[heading.id]);
-      const isActive = heading.id === effectiveActiveId;
-
-      return (
-        <View key={heading.id}>
-          <View
-            style={[
-              styles.row,
-              {
-                paddingLeft: 10 + (heading.level - 1) * 14,
-                backgroundColor: isActive ? theme.callout : 'transparent',
-                borderLeftColor: isActive ? theme.h2 : 'transparent',
-              },
-            ]}
-          >
-            {hasChildren ? (
-              <TouchableOpacity
-                style={styles.chevronBtn}
-                onPress={() => toggleNode(heading.id)}
-                accessibilityLabel={isCollapsed ? 'Expand section' : 'Collapse section'}
-              >
-                <Feather
-                  name={isCollapsed ? 'chevron-right' : 'chevron-down'}
-                  size={15}
-                  color={theme.muted}
-                />
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.chevronSpacer} />
-            )}
-
-            <TouchableOpacity
-              style={styles.labelBtn}
-              onPress={() => {
-                onSelectHeading(heading.id);
-                onClose();
-              }}
-              activeOpacity={0.7}
-            >
-              <Text
-                style={[
-                  styles.itemText,
-                  {
-                    color: isActive ? theme.text : getLevelColor(heading.level),
-                    fontWeight: heading.level === 1 || isActive ? '700' : '500',
-                  },
-                ]}
-                numberOfLines={2}
-              >
-                {heading.text}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.copyBtn}
-              onPress={() => onCopySection(heading.id)}
-              accessibilityLabel={`Copy section ${heading.text}`}
-            >
-              <Feather name="copy" size={14} color={theme.muted} />
-            </TouchableOpacity>
-          </View>
-
-          {hasChildren && !isCollapsed ? renderNodes(visibleChildren) : null}
-        </View>
-      );
-    });
+  const handleCopy = (heading: TocHeading) => {
+    onCopySection(heading.id);
+    setCopiedId(heading.id);
+    if (feedbackText === undefined) {
+      setLocalFeedback(`Copied "${heading.text}"`);
+    }
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => {
+      setCopiedId(null);
+      setLocalFeedback(null);
+    }, 1800);
   };
+
+  const activeFeedback = feedbackText !== undefined ? feedbackText : localFeedback;
 
   return (
     <Modal
-      visible={visible}
+      visible={rendered}
       transparent
       animationType="none"
       onRequestClose={onClose}
     >
-      <Animated.View style={[styles.backdrop, { opacity: slideAnim }]}>
+      <Animated.View
+        style={[styles.backdrop, { backgroundColor: theme.scrim, opacity: slideAnim }]}
+      >
         <Animated.View
+          accessibilityViewIsModal={true}
           style={[
             styles.drawer,
             {
-              width: clampedWidth,
+              width: drawerWidth,
               backgroundColor: theme.panel,
               borderColor: theme.border,
               paddingTop: Math.max(14, insets.top),
@@ -236,77 +273,107 @@ export function TocPanel({
           ]}
         >
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
-            <Text style={[styles.headerTitle, { color: theme.text }]}>Index</Text>
-            <View style={styles.headerActions}>
-              <TouchableOpacity
-                style={styles.smallBtn}
-                onPress={() => setDrawerWidth((w) => Math.max(220, w - 50))}
-                accessibilityLabel="Narrow index"
-              >
-                <Feather name="minimize-2" size={15} color={theme.muted} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.smallBtn}
-                onPress={() => setDrawerWidth((w) => Math.min(560, w + 50))}
-                onLongPress={() => setDrawerWidth(310)}
-                accessibilityLabel="Widen index"
-              >
-                <Feather name="maximize-2" size={15} color={theme.muted} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={onClose}
-                style={styles.closeBtn}
-                accessibilityLabel="Close index"
-              >
-                <Feather name="x" size={19} color={theme.muted} />
-              </TouchableOpacity>
+            <View style={styles.titleGroup}>
+              <Text style={[styles.headerTitle, { color: theme.text }]}>Index</Text>
+              {headings.length > 0 ? (
+                <Text style={[styles.headingCount, { color: theme.muted }]}>
+                  {headings.length}
+                </Text>
+              ) : null}
             </View>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close index"
+            >
+              <Feather name="x" size={20} color={theme.muted} />
+            </TouchableOpacity>
           </View>
+
+          {activeFeedback ? (
+            <View
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.feedbackBar,
+                { backgroundColor: theme.accentSoft, borderBottomColor: theme.border },
+              ]}
+            >
+              <Feather name="check-circle" size={14} color={theme.accent} />
+              <Text
+                style={[styles.feedbackText, { color: theme.text }]}
+                numberOfLines={1}
+              >
+                {activeFeedback}
+              </Text>
+            </View>
+          ) : null}
+
+          {unsupportedModeReason ? (
+            <View
+              style={[
+                styles.reasonBar,
+                { backgroundColor: theme.callout, borderBottomColor: theme.border },
+              ]}
+            >
+              <Feather name="info" size={14} color={theme.accent} />
+              <Text style={[styles.reasonText, { color: theme.muted }]}>
+                {unsupportedModeReason}
+              </Text>
+            </View>
+          ) : null}
 
           {/* Controls row: Depth 1/2/3 + Collapse/Expand all */}
           <View style={[styles.controlsRow, { borderBottomColor: theme.border }]}>
-            <View style={styles.depthGroup}>
+            <View style={styles.depthGroup} accessibilityRole="tablist">
               <Text style={[styles.depthLabel, { color: theme.muted }]}>
                 Depth
               </Text>
-              {([1, 2, 3] as const).map((d) => (
-                <TouchableOpacity
-                  key={d}
-                  style={[
-                    styles.depthPill,
-                    {
-                      backgroundColor:
-                        maxDepth === d ? theme.h2 : theme.panel2,
-                    },
-                  ]}
-                  onPress={() => setMaxDepth(d)}
-                >
-                  <Text
+              {([1, 2, 3] as const).map((d) => {
+                const selected = maxDepth === d;
+                return (
+                  <TouchableOpacity
+                    key={d}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`Show headings up to level ${d}`}
                     style={[
-                      styles.depthText,
-                      { color: maxDepth === d ? '#fff' : theme.text },
+                      styles.depthPill,
+                      {
+                        backgroundColor: selected ? theme.accent : theme.panel2,
+                      },
                     ]}
+                    onPress={() => setMaxDepth(d)}
                   >
-                    {d}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text
+                      style={[
+                        styles.depthText,
+                        { color: selected ? theme.onAccent : theme.text },
+                      ]}
+                    >
+                      {d}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             <View style={styles.expandGroup}>
               <TouchableOpacity
                 style={[styles.miniBtn, { backgroundColor: theme.panel2 }]}
                 onPress={collapseAll}
-                accessibilityLabel="Collapse all"
+                accessibilityRole="button"
+                accessibilityLabel="Collapse all sections"
               >
-                <Feather name="minus-square" size={14} color={theme.text} />
+                <Feather name="minus-square" size={16} color={theme.text} />
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.miniBtn, { backgroundColor: theme.panel2 }]}
                 onPress={expandAll}
-                accessibilityLabel="Expand all"
+                accessibilityRole="button"
+                accessibilityLabel="Expand all sections"
               >
-                <Feather name="plus-square" size={14} color={theme.text} />
+                <Feather name="plus-square" size={16} color={theme.text} />
               </TouchableOpacity>
             </View>
           </View>
@@ -318,9 +385,106 @@ export function TocPanel({
               </Text>
             </View>
           ) : (
-            <ScrollView contentContainerStyle={styles.list}>
-              {renderNodes(tree)}
-            </ScrollView>
+            <FlatList
+              ref={flatListRef}
+              data={flatRows}
+              keyExtractor={(item) => item.heading.id}
+              contentContainerStyle={styles.list}
+              initialNumToRender={20}
+              maxToRenderPerBatch={20}
+              windowSize={9}
+              onScrollToIndexFailed={(info) => {
+                const offset = info.averageItemLength * info.index;
+                flatListRef.current?.scrollToOffset({ offset, animated: false });
+                scrollTimerRef.current = setTimeout(() => {
+                  if (info.index < flatRows.length) {
+                    flatListRef.current?.scrollToIndex({
+                      index: info.index,
+                      viewPosition: 0.3,
+                      animated: true,
+                    });
+                  }
+                }, 60);
+              }}
+              renderItem={({ item }) => {
+                const { heading, hasChildren, isCollapsed } = item;
+                const isActive = heading.id === effectiveActiveId;
+                const isCopied = copiedId === heading.id;
+
+                return (
+                  <View
+                    style={[
+                      styles.row,
+                      {
+                        paddingStart: 8 + (heading.level - 1) * 14,
+                        backgroundColor: isActive ? theme.accentSoft : 'transparent',
+                        borderStartColor: isActive ? theme.accent : 'transparent',
+                      },
+                    ]}
+                  >
+                    {hasChildren ? (
+                      <TouchableOpacity
+                        style={styles.chevronBtn}
+                        onPress={() => toggleNode(heading.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: !isCollapsed }}
+                        accessibilityLabel={
+                          isCollapsed
+                            ? `Expand ${heading.text}`
+                            : `Collapse ${heading.text}`
+                        }
+                      >
+                        <Feather
+                          name={isCollapsed ? 'chevron-right' : 'chevron-down'}
+                          size={16}
+                          color={theme.muted}
+                        />
+                      </TouchableOpacity>
+                    ) : (
+                      <View style={styles.chevronSpacer} />
+                    )}
+
+                    <TouchableOpacity
+                      style={styles.labelBtn}
+                      onPress={() => {
+                        onSelectHeading(heading.id);
+                        onClose();
+                      }}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                      accessibilityLabel={heading.text}
+                    >
+                      <Text
+                        style={[
+                          styles.itemText,
+                          {
+                            color: isActive ? theme.text : getLevelColor(heading.level),
+                            fontWeight: heading.level === 1 || isActive ? '700' : '500',
+                          },
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {heading.text}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.copyBtn}
+                      onPress={() => handleCopy(heading)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Copy section ${heading.text}`}
+                    >
+                      <Feather
+                        name={isCopied ? 'check' : 'copy'}
+                        size={15}
+                        color={isCopied ? theme.accent : theme.muted}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                );
+              }}
+            />
           )}
         </Animated.View>
 
@@ -328,6 +492,8 @@ export function TocPanel({
           style={styles.scrim}
           activeOpacity={1}
           onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close index"
         />
       </Animated.View>
     </Modal>
@@ -338,11 +504,10 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   drawer: {
     height: '100%',
-    borderRightWidth: 1,
+    borderEndWidth: 1,
   },
   scrim: {
     flex: 1,
@@ -351,24 +516,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: 16,
-    paddingRight: 8,
+    paddingStart: 16,
+    paddingEnd: 8,
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  titleGroup: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '700',
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  smallBtn: {
-    minWidth: 36,
-    minHeight: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
+  headingCount: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   closeBtn: {
     minWidth: 44,
@@ -376,34 +540,60 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  feedbackBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  feedbackText: {
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+  },
+  reasonBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  reasonText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   depthGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
   },
   depthLabel: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    marginRight: 2,
+    marginEnd: 4,
   },
   depthPill: {
-    minWidth: 28,
-    height: 26,
-    borderRadius: 6,
+    minWidth: 40,
+    minHeight: 44,
+    borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
   },
   depthText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   expandGroup: {
@@ -411,43 +601,45 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   miniBtn: {
-    width: 30,
-    height: 28,
-    borderRadius: 6,
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
   },
   list: {
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingRight: 6,
-    minHeight: 42,
-    borderLeftWidth: 3,
+    paddingEnd: 6,
+    minHeight: 48,
+    borderStartWidth: 3,
   },
   chevronBtn: {
-    width: 28,
-    height: 36,
+    minWidth: 44,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
   chevronSpacer: {
-    width: 18,
+    width: 16,
   },
   labelBtn: {
     flex: 1,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: 8,
-    paddingRight: 4,
+    paddingEnd: 4,
   },
   itemText: {
     fontSize: 14,
-    lineHeight: 19,
+    lineHeight: 20,
   },
   copyBtn: {
-    minWidth: 36,
-    minHeight: 38,
+    minWidth: 44,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },

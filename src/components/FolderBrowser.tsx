@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, View, StyleSheet } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useTheme } from '../theme';
@@ -14,7 +14,9 @@ import { InputDialog } from './InputDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { MovePicker } from './MovePicker';
-import { Toast } from './Toast';
+import { Toast, type ToastTone } from './Toast';
+
+const EMPTY_EXCLUDE_IDS: string[] = [];
 
 type DialogState =
   | { type: 'none' }
@@ -64,8 +66,11 @@ export function FolderBrowser({
   } = useFolderStore();
 
   const [dialog, setDialog] = useState<DialogState>({ type: 'none' });
+  const [importing, setImporting] = useState(false);
+  const importingRef = useRef(false);
   const [toast, setToast] = useState<{
     message: string;
+    tone?: ToastTone;
     actionLabel?: string;
     onAction?: () => void;
   } | null>(null);
@@ -78,12 +83,32 @@ export function FolderBrowser({
   }, []);
 
   const showToast = useCallback(
-    (message: string, actionLabel?: string, onAction?: () => void) => {
-      setToast({ message, actionLabel, onAction });
+    (
+      message: string,
+      options?: {
+        tone?: ToastTone;
+        actionLabel?: string;
+        onAction?: () => void;
+      },
+    ) => {
+      setToast({
+        message,
+        tone: options?.tone ?? 'success',
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       toastTimerRef.current = setTimeout(() => setToast(null), 4000);
     },
     [],
+  );
+
+  const showErrorToast = useCallback(
+    (err: unknown, fallback: string) => {
+      const msg = err instanceof Error ? err.message : fallback;
+      showToast(msg, { tone: 'error' });
+    },
+    [showToast],
   );
 
   useFocusEffect(
@@ -103,57 +128,68 @@ export function FolderBrowser({
   const close = () => setDialog({ type: 'none' });
 
   const openDeleteFolderDialog = async (folder: Folder) => {
-    const db = getDB();
-    const subIds = await db.getSubfolderIds(folder.id);
-    const allFolderIds = [folder.id, ...subIds];
+    try {
+      const db = getDB();
+      const subIds = await db.getSubfolderIds(folder.id);
+      const allFolderIds = [folder.id, ...subIds];
 
-    const [notesArrays, filesArrays] = await Promise.all([
-      Promise.all(allFolderIds.map((fid) => db.getNoteSummaries(fid))),
-      Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
-    ]);
-    const allNotes = notesArrays.flat();
-    const allFiles = filesArrays.flat();
-    const highlightsArrays = await Promise.all(
-      allNotes.map((n) => db.getHighlights(n.id)),
-    );
+      const [notesArrays, filesArrays] = await Promise.all([
+        Promise.all(allFolderIds.map((fid) => db.getNoteSummaries(fid))),
+        Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
+      ]);
+      const allNotes = notesArrays.flat();
+      const allFiles = filesArrays.flat();
+      const highlightsArrays = await Promise.all(
+        allNotes.map((n) => db.getHighlights(n.id)),
+      );
 
-    const totalSubfolders = subIds.length;
-    const totalNotes = allNotes.length;
-    const totalFiles = allFiles.length;
-    const totalHighlights = highlightsArrays.reduce(
-      (sum, list) => sum + list.length,
-      0,
-    );
+      const totalSubfolders = subIds.length;
+      const totalNotes = allNotes.length;
+      const totalFiles = allFiles.length;
+      const totalHighlights = highlightsArrays.reduce(
+        (sum, list) => sum + list.length,
+        0,
+      );
 
-    const parts: string[] = [];
-    if (totalSubfolders > 0) {
-      parts.push(`${totalSubfolders} subfolder${totalSubfolders === 1 ? '' : 's'}`);
+      const parts: string[] = [];
+      if (totalSubfolders > 0) {
+        parts.push(`${totalSubfolders} subfolder${totalSubfolders === 1 ? '' : 's'}`);
+      }
+      if (totalNotes > 0) {
+        parts.push(`${totalNotes} note${totalNotes === 1 ? '' : 's'}`);
+      }
+      if (totalFiles > 0) {
+        parts.push(`${totalFiles} file${totalFiles === 1 ? '' : 's'}`);
+      }
+      if (totalHighlights > 0) {
+        parts.push(`${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`);
+      }
+
+      const message =
+        parts.length > 0
+          ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
+          : 'This folder is empty. This cannot be undone.';
+
+      setDialog({ type: 'deleteFolder', folder, message });
+    } catch (err) {
+      showErrorToast(err, 'Unable to inspect folder contents.');
     }
-    if (totalNotes > 0) {
-      parts.push(`${totalNotes} note${totalNotes === 1 ? '' : 's'}`);
-    }
-    if (totalFiles > 0) {
-      parts.push(`${totalFiles} file${totalFiles === 1 ? '' : 's'}`);
-    }
-    if (totalHighlights > 0) {
-      parts.push(`${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`);
-    }
-
-    const message =
-      parts.length > 0
-        ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
-        : 'This folder is empty. This cannot be undone.';
-
-    setDialog({ type: 'deleteFolder', folder, message });
   };
 
   const handleLoadSampleData = async () => {
-    const db = getDB();
-    await loadSampleData(db);
-    await loadFolder(folderId);
+    try {
+      const db = getDB();
+      await loadSampleData(db);
+      await loadFolder(folderId);
+    } catch (err) {
+      showErrorToast(err, 'Unable to load sample notes.');
+    }
   };
 
   const handleImportFiles = async () => {
+    if (importingRef.current) return;
+    importingRef.current = true;
+    setImporting(true);
     try {
       const db = getDB();
       const result = await pickAndImportFiles(db, folderId);
@@ -168,9 +204,13 @@ export function FolderBrowser({
             ? `/note/${single.note.id}`
             : `/file/${single.file.id}`;
         const prefix = single.isLarge ? 'Imported large file' : 'Imported';
-        showToast(`${prefix}: ${single.fileName}`, 'Open', () => {
-          setToast(null);
-          router.push(targetRoute);
+        showToast(`${prefix}: ${single.fileName}`, {
+          tone: 'success',
+          actionLabel: 'Open',
+          onAction: () => {
+            setToast(null);
+            router.push(targetRoute);
+          },
         });
       } else {
         showToast(`Imported ${result.items.length} study files`);
@@ -180,8 +220,10 @@ export function FolderBrowser({
         Alert.alert('Some files skipped', result.errors.join('\n'));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to import files.';
-      Alert.alert('Import failed', msg);
+      showErrorToast(err, 'Unable to import files.');
+    } finally {
+      importingRef.current = false;
+      setImporting(false);
     }
   };
 
@@ -201,6 +243,13 @@ export function FolderBrowser({
     if (kind === 'note') return (item as Note).title;
     return (item as FolderFile).name;
   };
+
+  const excludedMoveFolderId =
+    dialog.type === 'move' && dialog.kind === 'folder' ? dialog.id : null;
+  const moveExcludeIds = useMemo(
+    () => (excludedMoveFolderId ? [excludedMoveFolderId] : EMPTY_EXCLUDE_IDS),
+    [excludedMoveFolderId],
+  );
 
   const menuTitle =
     dialog.type === 'menu' ? getItemTitle(dialog.item, dialog.kind) : '';
@@ -259,10 +308,7 @@ export function FolderBrowser({
           onPress: () => {
             close();
             void openFileWithExternalApp(fileItem).catch((err) => {
-              Alert.alert(
-                'Cannot open file',
-                err instanceof Error ? err.message : 'No compatible app found.',
-              );
+              showErrorToast(err, 'No compatible app found.');
             });
           },
         },
@@ -272,10 +318,7 @@ export function FolderBrowser({
           onPress: () => {
             close();
             void shareStoredFile(fileItem).catch((err) => {
-              Alert.alert(
-                'Share failed',
-                err instanceof Error ? err.message : 'Unable to share file.',
-              );
+              showErrorToast(err, 'Unable to share file.');
             });
           },
         },
@@ -311,7 +354,7 @@ export function FolderBrowser({
         onFileLongPress={(file) =>
           setDialog({ type: 'menu', item: file, kind: 'file' })
         }
-        refreshing={loading}
+        refreshing={loading || importing}
         onRefresh={() => {
           void loadFolder(folderId);
         }}
@@ -350,8 +393,12 @@ export function FolderBrowser({
         placeholder="Folder name"
         submitLabel="Create"
         onSubmit={async (name) => {
-          await createFolder(name);
-          close();
+          try {
+            await createFolder(name);
+            close();
+          } catch (err) {
+            showErrorToast(err, 'Unable to create folder.');
+          }
         }}
         onCancel={close}
       />
@@ -366,10 +413,14 @@ export function FolderBrowser({
         placeholder="Note title"
         submitLabel="Create"
         onSubmit={async (title) => {
-          if (dialog.type === 'newNote') {
-            const created = await createNote(title, dialog.format);
-            close();
-            router.push(`/note/${created.id}/edit`);
+          try {
+            if (dialog.type === 'newNote') {
+              const created = await createNote(title, dialog.format);
+              close();
+              router.push(`/note/${created.id}/edit`);
+            }
+          } catch (err) {
+            showErrorToast(err, 'Unable to create note.');
           }
         }}
         onCancel={close}
@@ -383,16 +434,20 @@ export function FolderBrowser({
         }
         submitLabel="Save"
         onSubmit={async (value) => {
-          if (dialog.type === 'rename') {
-            if (dialog.kind === 'folder') {
-              await renameFolder(dialog.item.id, value);
-            } else if (dialog.kind === 'note') {
-              await renameNote(dialog.item.id, value);
-            } else {
-              await renameFile(dialog.item.id, value);
+          try {
+            if (dialog.type === 'rename') {
+              if (dialog.kind === 'folder') {
+                await renameFolder(dialog.item.id, value);
+              } else if (dialog.kind === 'note') {
+                await renameNote(dialog.item.id, value);
+              } else {
+                await renameFile(dialog.item.id, value);
+              }
             }
+            close();
+          } catch (err) {
+            showErrorToast(err, 'Unable to rename item.');
           }
-          close();
         }}
         onCancel={close}
       />
@@ -404,10 +459,15 @@ export function FolderBrowser({
         }
         message={dialog.type === 'deleteFolder' ? dialog.message : ''}
         onConfirm={async () => {
-          if (dialog.type === 'deleteFolder') {
-            await deleteFolder(dialog.folder.id);
+          try {
+            if (dialog.type === 'deleteFolder') {
+              await deleteFolder(dialog.folder.id);
+            }
+            close();
+          } catch (err) {
+            close();
+            showErrorToast(err, 'Unable to delete folder.');
           }
-          close();
         }}
         onCancel={close}
       />
@@ -417,10 +477,15 @@ export function FolderBrowser({
         title={dialog.type === 'deleteNote' ? `Delete "${dialog.note.title}"?` : ''}
         message="This permanently deletes this note and its highlights. This cannot be undone."
         onConfirm={async () => {
-          if (dialog.type === 'deleteNote') {
-            await deleteNote(dialog.note.id);
+          try {
+            if (dialog.type === 'deleteNote') {
+              await deleteNote(dialog.note.id);
+            }
+            close();
+          } catch (err) {
+            close();
+            showErrorToast(err, 'Unable to delete note.');
           }
-          close();
         }}
         onCancel={close}
       />
@@ -430,10 +495,15 @@ export function FolderBrowser({
         title={dialog.type === 'deleteFile' ? `Delete "${dialog.file.name}"?` : ''}
         message="This permanently removes this file from MindBox. This cannot be undone."
         onConfirm={async () => {
-          if (dialog.type === 'deleteFile') {
-            await deleteFile(dialog.file.id);
+          try {
+            if (dialog.type === 'deleteFile') {
+              await deleteFile(dialog.file.id);
+            }
+            close();
+          } catch (err) {
+            close();
+            showErrorToast(err, 'Unable to delete file.');
           }
-          close();
         }}
         onCancel={close}
       />
@@ -448,14 +518,16 @@ export function FolderBrowser({
       <MovePicker
         visible={dialog.type === 'move'}
         itemTitle={dialog.type === 'move' ? dialog.title : undefined}
-        excludeIds={
-          dialog.type === 'move' && dialog.kind === 'folder' ? [dialog.id] : []
-        }
+        excludeIds={moveExcludeIds}
         onSelect={async (targetId) => {
-          if (dialog.type === 'move') {
-            await moveItem(dialog.kind, dialog.id, targetId);
+          try {
+            if (dialog.type === 'move') {
+              await moveItem(dialog.kind, dialog.id, targetId);
+            }
+            close();
+          } catch (err) {
+            showErrorToast(err, 'Unable to move item.');
           }
-          close();
         }}
         onCancel={close}
       />
@@ -463,6 +535,7 @@ export function FolderBrowser({
       <Toast
         visible={toast !== null}
         message={toast?.message ?? ''}
+        tone={toast?.tone}
         actionLabel={toast?.actionLabel}
         onAction={toast?.onAction}
       />

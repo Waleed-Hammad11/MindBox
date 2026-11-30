@@ -33,13 +33,13 @@ export type AppToReaderMessage =
   | { type: 'RESTORE_SCROLL'; ratio: number };
 
 export type ReaderToAppMessage =
-  | { type: 'READY' }
-  | { type: 'TOC'; headings: TocHeading[] }
-  | { type: 'ACTIVE_HEADING'; headingId: string | null }
-  | { type: 'SCROLL_PROGRESS'; progress: number }
-  | { type: 'SELECTION'; payload: SelectionPayload }
-  | { type: 'SELECTION_CLEARED' }
-  | { type: 'HIGHLIGHT_TAPPED'; highlightId: string; color: HighlightColor }
-  | { type: 'COPY_CODE'; code: string }
-  | { type: 'LINK_TAPPED'; url: string }
-  | { type: 'TOGGLE_CHECKBOX'; taskIndex: number; checked: boolean };
+  | { type: 'READY'; renderId?: string }
+  | { type: 'TOC'; headings: TocHeading[]; renderId?: string }
+  | { type: 'ACTIVE_HEADING'; headingId: string | null; renderId?: string }
+  | { type: 'SCROLL_PROGRESS'; progress: number; renderId?: string }
+  | { type: 'SELECTION'; payload: SelectionPayload; renderId?: string }
+  | { type: 'SELECTION_CLEARED'; renderId?: string }
+  | { type: 'HIGHLIGHT_TAPPED'; highlightId: string; color: HighlightColor; renderId?: string }
+  | { type: 'COPY_CODE'; code: string; renderId?: string }
+  | { type: 'LINK_TAPPED'; url: string; renderId?: string }
+  | { type: 'TOGGLE_CHECKBOX'; taskIndex: number; checked: boolean; renderId?: string };

@@ -1,3 +1,27 @@
+import {
+  BLOCK_SENTINEL_PREFIX,
+  BLOCK_SENTINEL_SUFFIX,
+  hasBalancedInlineTags,
+  maskHtmlForInlineSyntax,
+  restoreInlineMaskedHtml,
+  restoreInlineTags,
+} from './sanitize';
+
+const SAFE_MATH_INLINE_TAGS = new Set([
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  's',
+  'del',
+  'mark',
+  'span',
+  'sub',
+  'sup',
+  'small',
+]);
+
 const GREEK_AND_SYMBOLS: Record<string, string> = {
   alpha: 'α',
   beta: 'β',
@@ -161,6 +185,15 @@ function readBracedGroup(
   startIdx: number,
 ): { content: string; nextIdx: number } {
   if (src[startIdx] !== '{') {
+    if (src[startIdx] === '\uE000') {
+      const endSentinel = src.indexOf('\uE001', startIdx + 1);
+      if (endSentinel !== -1) {
+        return {
+          content: src.slice(startIdx, endSentinel + 1),
+          nextIdx: endSentinel + 1,
+        };
+      }
+    }
     const ch = src[startIdx] ?? '';
     return { content: ch, nextIdx: startIdx + (ch ? 1 : 0) };
   }
@@ -284,6 +317,15 @@ export function renderLatexExpr(latex: string): string {
 
   while (i < latex.length) {
     const ch = latex[i];
+
+    if (ch === '\uE000') {
+      const endSentinel = latex.indexOf('\uE001', i + 1);
+      if (endSentinel !== -1) {
+        out += latex.slice(i, endSentinel + 1);
+        i = endSentinel + 1;
+        continue;
+      }
+    }
 
     if (ch === '\\') {
       let end = i + 1;
@@ -487,61 +529,125 @@ export function renderLatexToPlainText(latex: string): string {
     .trim();
 }
 
+const CURRENCY_LIKE_RE =
+  /^\d+(?:[.,]\d+)?(?:[,;:/)\]]|\s+(?:and|or|to|per|USD|EUR|EGP)\b|$)/i;
+
+function replaceDelimitedPattern(
+  input: string,
+  pattern: RegExp,
+  render: (expr: string) => string,
+  isValidExpr?: (expr: string) => boolean,
+): string {
+  let out = '';
+  let cursor = 0;
+  pattern.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = pattern.exec(input)) !== null) {
+    const openDelim = m[1];
+    const expr = m[2];
+    const trimmed = expr.trim();
+    if (!trimmed) {
+      out += input.slice(cursor, pattern.lastIndex);
+      cursor = pattern.lastIndex;
+      continue;
+    }
+    if (expr.includes('\uE002') || (isValidExpr && !isValidExpr(trimmed))) {
+      const openEnd = m.index + openDelim.length;
+      out += input.slice(cursor, openEnd);
+      cursor = openEnd;
+      pattern.lastIndex = openEnd;
+      continue;
+    }
+    out += input.slice(cursor, m.index) + render(trimmed);
+    cursor = pattern.lastIndex;
+  }
+  return cursor === 0 ? input : out + input.slice(cursor);
+}
+
+function replaceInlineDollarMath(
+  input: string,
+  onInline: (expr: string) => string,
+  isValidExpr?: (expr: string) => boolean,
+): string {
+  const pattern = /(^|[^\\$])(\$(?!\s))([^\n$\uE002]{1,300}?)(?<!\s)\$/g;
+  let out = '';
+  let cursor = 0;
+  pattern.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = pattern.exec(input)) !== null) {
+    const prefix = m[1];
+    const openDollar = m[2];
+    const expr = m[3];
+    const trimmed = expr.trim();
+    if (CURRENCY_LIKE_RE.test(trimmed)) {
+      out += input.slice(cursor, pattern.lastIndex);
+      cursor = pattern.lastIndex;
+      continue;
+    }
+    if (expr.includes('\uE002') || (isValidExpr && !isValidExpr(trimmed))) {
+      const openEnd = m.index + prefix.length + openDollar.length;
+      out += input.slice(cursor, openEnd);
+      cursor = openEnd;
+      pattern.lastIndex = openEnd;
+      continue;
+    }
+    out += input.slice(cursor, m.index) + prefix + onInline(trimmed);
+    cursor = pattern.lastIndex;
+  }
+  return cursor === 0 ? input : out + input.slice(cursor);
+}
+
 function replaceMathDelimiters(
   input: string,
   onBlock: (expr: string) => string,
   onInline: (expr: string) => string,
+  isValidExpr?: (expr: string) => boolean,
 ): string {
   // Display math: $$...$$, \[...\], and \\[...\\]
-  let out = input.replace(/\$\$([\s\S]{1,4000}?)\$\$/g, (_m, expr: string) => {
-    const trimmed = expr.trim();
-    return trimmed ? onBlock(trimmed) : _m;
-  });
-
-  out = out.replace(/\\\\\[([\s\S]{1,4000}?)\\\\\]/g, (_m, expr: string) => {
-    const trimmed = expr.trim();
-    return trimmed ? onBlock(trimmed) : _m;
-  });
-
-  out = out.replace(/\\\[([\s\S]{1,4000}?)\\\]/g, (_m, expr: string) => {
-    const trimmed = expr.trim();
-    return trimmed ? onBlock(trimmed) : _m;
-  });
+  let out = replaceDelimitedPattern(
+    input,
+    /(\$\$)([^\uE002]{1,4000}?)\$\$/g,
+    onBlock,
+    isValidExpr,
+  );
+  out = replaceDelimitedPattern(
+    out,
+    /(\\\\\[)([^\uE002]{1,4000}?)\\\\\]/g,
+    onBlock,
+    isValidExpr,
+  );
+  out = replaceDelimitedPattern(
+    out,
+    /(\\\[)([^\uE002]{1,4000}?)\\\]/g,
+    onBlock,
+    isValidExpr,
+  );
 
   // Bare LaTeX display environments (\begin{align}...\end{align}, cases, matrix, equation)
   out = out.replace(
-    /\\begin\{(align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\}([\s\S]{1,4000}?)\\end\{\1\}/g,
-    (full) => onBlock(full.trim()),
+    /\\begin\{(align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\}([^\uE002]{1,4000}?)\\end\{\1\}/g,
+    (full, _env: string, body: string) =>
+      !body.includes('\uE002') && (!isValidExpr || isValidExpr(body))
+        ? onBlock(full.trim())
+        : full,
   );
 
   // Inline math: \\(...\\) and \(...\)
-  out = out.replace(/\\\\\(([^\n]{1,300}?)\\\\\)/g, (_m, expr: string) => {
-    const trimmed = expr.trim();
-    return trimmed ? onInline(trimmed) : _m;
-  });
-
-  out = out.replace(/\\\(([^\n]{1,300}?)\\\)/g, (_m, expr: string) => {
-    const trimmed = expr.trim();
-    return trimmed ? onInline(trimmed) : _m;
-  });
-
-  // Inline math: $...$ (avoid matching currency like $50, $50/$100, or ($50, $100))
-  out = out.replace(
-    /(^|[^\\$])\$(?!\s)([^\n$]{1,300}?)(?<!\s)\$/g,
-    (full, prefix: string, expr: string) => {
-      const trimmed = expr.trim();
-      if (
-        /^\d+(?:[.,]\d+)?(?:[,;:/)\]]|\s+(?:and|or|to|per|USD|EUR|EGP)\b|$)/i.test(
-          trimmed,
-        )
-      ) {
-        return full;
-      }
-      return `${prefix}${onInline(trimmed)}`;
-    },
+  out = replaceDelimitedPattern(
+    out,
+    /(\\\\\()([^\n\uE002]{1,300}?)\\\\\)/g,
+    onInline,
+    isValidExpr,
+  );
+  out = replaceDelimitedPattern(
+    out,
+    /(\\\()([^\n\uE002]{1,300}?)\\\)/g,
+    onInline,
+    isValidExpr,
   );
 
-  return out;
+  // Inline math: $...$ (avoid matching currency like $50, $50/$100, or ($50, $100))
+  return replaceInlineDollarMath(out, onInline, isValidExpr);
 }
 
 /**
@@ -613,29 +719,33 @@ function unescapeBasicEntities(text: string): string {
 
 /**
  * Replaces $$...$$, \[...\], \(...\), and $...$ math expressions in HTML while
- * preserving <pre>, <code>, <style>, <svg> blocks and raw HTML tag attributes untouched.
+ * preserving <pre>, <code>, <style>, <svg>, <script>, <template>, comments, block/cell boundaries,
+ * and HTML tag attributes untouched, and cleanly restoring inline formatting tags like <b> inside math.
  */
 export function renderMathInHtml(html: string): string {
-  const preserved: string[] = [];
-  const masked = html
-    .replace(/<(pre|code|style|svg)\b[\s\S]*?<\/\1>/gi, (block) => {
-      const token = `__MINDBOX_CODE_${preserved.length}__`;
-      preserved.push(block);
-      return token;
-    })
-    .replace(/<[^>]+>/g, (tag) => {
-      const token = `__MINDBOX_CODE_${preserved.length}__`;
-      preserved.push(tag);
-      return token;
-    });
+  const { masked, inlineTags, blocks } = maskHtmlForInlineSyntax(
+    html,
+    SAFE_MATH_INLINE_TAGS,
+  );
+
+  const maskRendered = (renderedHtml: string): string => {
+    const idx = blocks.length;
+    blocks.push(restoreInlineTags(renderedHtml, inlineTags));
+    return `${BLOCK_SENTINEL_PREFIX}${idx}${BLOCK_SENTINEL_SUFFIX}`;
+  };
 
   const withMath = replaceMathDelimiters(
     masked,
-    (expr) => `<div class="math-block" dir="ltr">${renderLatexExpr(unescapeBasicEntities(expr))}</div>`,
-    (expr) => `<span class="math-inline" dir="ltr">${renderLatexExpr(unescapeBasicEntities(expr))}</span>`,
+    (expr) =>
+      maskRendered(
+        `<div class="math-block" dir="ltr">${renderLatexExpr(unescapeBasicEntities(expr))}</div>`,
+      ),
+    (expr) =>
+      maskRendered(
+        `<span class="math-inline" dir="ltr">${renderLatexExpr(unescapeBasicEntities(expr))}</span>`,
+      ),
+    (expr) => hasBalancedInlineTags(expr, inlineTags),
   );
 
-  return withMath.replace(/__MINDBOX_CODE_(\d+)__/g, (_m, idx: string) => {
-    return preserved[parseInt(idx, 10)] ?? '';
-  });
+  return restoreInlineMaskedHtml(withMath, inlineTags, blocks);
 }

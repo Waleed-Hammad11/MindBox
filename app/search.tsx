@@ -49,6 +49,7 @@ export default function SearchScreen() {
   const [hasSearched, setHasSearched] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     const focusTimer = setTimeout(() => inputRef.current?.focus(), 200);
@@ -59,9 +60,11 @@ export default function SearchScreen() {
   }, []);
 
   const doSearch = useCallback(async (q: string) => {
+    const reqId = ++searchSeqRef.current;
     const trimmed = q.trim();
     if (!trimmed) {
       setResults([]);
+      setSearching(false);
       setHasSearched(false);
       return;
     }
@@ -73,16 +76,18 @@ export default function SearchScreen() {
         db.searchNotes(trimmed),
         db.searchFiles(trimmed),
       ]);
+      if (reqId !== searchSeqRef.current) return;
 
-      const folderCache = new Map<string, string>();
-      const resolveFolderPath = async (folderId: string | null): Promise<string> => {
-        if (!folderId) return '';
-        const cached = folderCache.get(folderId);
-        if (cached !== undefined) return cached;
-        const path = await db.getFolderPath(folderId);
-        const joined = path.map((f) => f.name).join(' › ');
-        folderCache.set(folderId, joined);
-        return joined;
+      const folderPromiseCache = new Map<string, Promise<string>>();
+      const resolveFolderPath = (folderId: string | null): Promise<string> => {
+        if (!folderId) return Promise.resolve('');
+        const existing = folderPromiseCache.get(folderId);
+        if (existing) return existing;
+        const pending = db
+          .getFolderPath(folderId)
+          .then((path) => path.map((f) => f.name).join(' › '));
+        folderPromiseCache.set(folderId, pending);
+        return pending;
       };
 
       const noteItems: SearchResultItem[] = await Promise.all(
@@ -105,12 +110,20 @@ export default function SearchScreen() {
         })),
       );
 
+      if (reqId !== searchSeqRef.current) return;
+
       const combined = [...noteItems, ...fileItems].sort(
         (a, b) => b.updatedAt - a.updatedAt,
       );
       setResults(combined);
+    } catch {
+      if (reqId === searchSeqRef.current) {
+        setResults([]);
+      }
     } finally {
-      setSearching(false);
+      if (reqId === searchSeqRef.current) {
+        setSearching(false);
+      }
     }
   }, []);
 
@@ -124,8 +137,10 @@ export default function SearchScreen() {
 
   const handleClear = () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    searchSeqRef.current += 1;
     setQuery('');
     setResults([]);
+    setSearching(false);
     setHasSearched(false);
   };
 

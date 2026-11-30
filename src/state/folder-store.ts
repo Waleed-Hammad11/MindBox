@@ -30,6 +30,8 @@ interface FolderStoreState {
   refresh: () => Promise<void>;
 }
 
+let loadSeq = 0;
+
 export const useFolderStore = create<FolderStoreState>((set, get) => ({
   folders: [],
   notes: [],
@@ -40,6 +42,7 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
   loading: false,
 
   loadFolder: async (id: string | null) => {
+    const seq = ++loadSeq;
     set({ loading: true });
     try {
       const db = getDB();
@@ -49,10 +52,12 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
         db.getFiles(id),
         id ? db.getFolderPath(id) : Promise.resolve([]),
       ]);
+      if (seq !== loadSeq) return;
 
       const countEntries = await Promise.all(
         folders.map(async (f) => [f.id, await db.getFolderChildCounts(f.id)] as const),
       );
+      if (seq !== loadSeq) return;
       const folderCounts = Object.fromEntries(countEntries);
 
       set({
@@ -65,7 +70,9 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
         loading: false,
       });
     } catch {
-      set({ loading: false });
+      if (seq === loadSeq) {
+        set({ loading: false });
+      }
     }
   },
 
@@ -89,6 +96,11 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
   ) => {
     const db = getDB();
     if (type === 'folder') {
+      if (id === targetFolderId) return;
+      if (targetFolderId) {
+        const subIds = await db.getSubfolderIds(id);
+        if (subIds.includes(targetFolderId)) return;
+      }
       await db.moveFolder(id, targetFolderId);
     } else if (type === 'note') {
       await db.updateNote(id, { folderId: targetFolderId });

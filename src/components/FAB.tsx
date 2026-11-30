@@ -35,12 +35,13 @@ export function FAB({
         style={[styles.fabWrapper, { bottom: 24 + insets.bottom }]}
       >
         <AnimatedPressable
-          style={[styles.fab, { backgroundColor: theme.h2 }]}
+          style={[styles.fab, { backgroundColor: theme.accent }]}
           onPress={() => setMenuOpen(true)}
           scaleTo={0.92}
+          accessibilityRole="button"
           accessibilityLabel="Create new folder or note"
         >
-          <Feather name="plus" size={26} color="#fff" />
+          <Feather name="plus" size={26} color={theme.onAccent} />
         </AnimatedPressable>
       </View>
 
@@ -50,13 +51,16 @@ export function FAB({
         animationType="slide"
         onRequestClose={() => setMenuOpen(false)}
       >
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.scrim }]}>
           <TouchableOpacity
             style={styles.scrim}
             activeOpacity={1}
             onPress={() => setMenuOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close create menu"
           />
           <View
+            accessibilityViewIsModal={true}
             style={[
               styles.sheet,
               {
@@ -74,6 +78,7 @@ export function FAB({
               style={styles.menuItem}
               onPress={() => handleOption(onNewMarkdownNote)}
               activeOpacity={0.7}
+              accessibilityRole="button"
             >
               <IconBadge
                 name="file-text"
@@ -89,6 +94,7 @@ export function FAB({
               style={styles.menuItem}
               onPress={() => handleOption(onNewHtmlNote)}
               activeOpacity={0.7}
+              accessibilityRole="button"
             >
               <IconBadge
                 name="code"
@@ -104,11 +110,12 @@ export function FAB({
               style={styles.menuItem}
               onPress={() => handleOption(onNewFolder)}
               activeOpacity={0.7}
+              accessibilityRole="button"
             >
               <IconBadge
                 name="folder"
                 color={theme.h3}
-                backgroundColor="rgba(143, 195, 122, 0.14)"
+                backgroundColor={theme.accentSoft}
               />
               <Text style={[styles.menuText, { color: theme.text }]}>
                 New folder
@@ -120,11 +127,12 @@ export function FAB({
                 style={styles.menuItem}
                 onPress={() => handleOption(onImportFile)}
                 activeOpacity={0.7}
+                accessibilityRole="button"
               >
                 <IconBadge
                   name="download"
                   color={theme.h1}
-                  backgroundColor="rgba(196, 167, 231, 0.14)"
+                  backgroundColor={theme.callout}
                 />
                 <View style={styles.menuLabelWrap}>
                   <Text style={[styles.menuText, { color: theme.text }]}>
@@ -163,7 +171,6 @@ const styles = StyleSheet.create({
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.48)',
     justifyContent: 'flex-end',
   },
   scrim: {

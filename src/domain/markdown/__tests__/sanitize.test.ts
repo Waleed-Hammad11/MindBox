@@ -1,4 +1,10 @@
-import { cleanHtml } from '../sanitize';
+import {
+  cleanHtml,
+  collectExplicitElementIds,
+  getHtmlTagAttr,
+  maskHtmlBlocks,
+  restoreHtmlBlocks,
+} from '../sanitize';
 
 describe('HTML sanitizer (FR-21, FR-22, Section 10)', () => {
   it('removes scripts, iframes, forms, event handlers, external images, and javascript: links', () => {
@@ -57,5 +63,34 @@ describe('HTML sanitizer (FR-21, FR-22, Section 10)', () => {
     expect(clean).toContain('<section class="card" style="padding:12px;color:red">');
     expect(clean).toContain('<svg viewbox="0 0 100 40"><text x="10" y="20">ChartLabel</text></svg>');
     expect(clean).toContain('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('masks and restores protected HTML blocks case-insensitively and parses exact id attributes', () => {
+    const html = `
+      <!-- <h2>Commented</h2> -->
+      <STYLE>.x { content: "<table>"; }</STYLE>
+      <Svg viewBox="0 0 10 10"><text title="a>b">SvgChart</text></Svg>
+      <Script>var h1 = "<h1>JS</h1>";</Script>
+      <TEMPLATE><div>$x$</div></TEMPLATE>
+      <PRE><code>==raw==</code></PRE>
+      <div data-id="h-0" title="id=fake" id="real-id">Body</div>
+    `;
+    const { masked, blocks } = maskHtmlBlocks(html);
+    expect(blocks).toHaveLength(6);
+    expect(masked).not.toContain('Commented');
+    expect(masked).not.toContain('<table>');
+    expect(masked).not.toContain('SvgChart');
+    expect(masked).not.toContain('<h1>JS</h1>');
+    expect(masked).not.toContain('$x$');
+    expect(masked).not.toContain('==raw==');
+    expect(restoreHtmlBlocks(masked, blocks)).toBe(html);
+
+    const noCode = maskHtmlBlocks(html, { includeCode: false });
+    expect(noCode.blocks).toHaveLength(5);
+    expect(noCode.masked).toContain('<PRE><code>==raw==</code></PRE>');
+
+    expect(getHtmlTagAttr(' data-id="h-0" title="id=fake"', 'id')).toBeNull();
+    expect(getHtmlTagAttr(' data-id="h-0" id="real-id"', 'id')).toBe('real-id');
+    expect(Array.from(collectExplicitElementIds(masked))).toEqual(['real-id']);
   });
 });

@@ -1,6 +1,7 @@
 import React, {
   forwardRef,
   memo,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -11,6 +12,17 @@ import { WebView, type WebViewProps } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { useTheme } from '../theme';
 import type { AppToReaderMessage, ReaderToAppMessage } from './bridge';
+
+type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
+type WebViewHttpErrorEvent = Parameters<
+  NonNullable<WebViewProps['onHttpError']>
+>[0];
+type WebViewRenderProcessGoneEvent = Parameters<
+  NonNullable<WebViewProps['onRenderProcessGone']>
+>[0];
+type WebViewLoadEndEvent = Parameters<
+  NonNullable<WebViewProps['onLoadEnd']>
+>[0];
 
 interface NativeWebViewHandle {
   injectJavaScript: (script: string) => void;
@@ -24,22 +36,44 @@ export interface ReaderWebViewHandle {
   sendMessage: (message: AppToReaderMessage) => void;
 }
 
-interface ReaderWebViewProps {
+export interface ReaderWebViewProps {
   html: string;
   onMessage: (message: ReaderToAppMessage) => void;
   allowScriptsSandbox?: boolean;
+  renderId?: string;
+  onLoadError?: (reason: string) => void;
+  onLoadComplete?: (renderId?: string) => void;
 }
 
 export const ReaderWebView = memo(
   forwardRef<ReaderWebViewHandle, ReaderWebViewProps>(function ReaderWebView(
-    { html, onMessage, allowScriptsSandbox = false },
+    {
+      html,
+      onMessage,
+      allowScriptsSandbox = false,
+      renderId,
+      onLoadError,
+      onLoadComplete,
+    },
     ref,
   ) {
     const theme = useTheme();
     const webViewRef = useRef<NativeWebViewHandle | null>(null);
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
     const onMessageRef = useRef(onMessage);
+    const onLoadErrorRef = useRef(onLoadError);
+    const onLoadCompleteRef = useRef(onLoadComplete);
+    const renderIdRef = useRef(renderId);
+    const loadErroredRef = useRef(false);
+
     onMessageRef.current = onMessage;
+    onLoadErrorRef.current = onLoadError;
+    onLoadCompleteRef.current = onLoadComplete;
+    renderIdRef.current = renderId;
+
+    useEffect(() => {
+      loadErroredRef.current = false;
+    }, [html, renderId]);
 
     useImperativeHandle(
       ref,
@@ -64,14 +98,22 @@ export const ReaderWebView = memo(
     useEffect(() => {
       if (Platform.OS !== 'web') return;
       const listener = (event: MessageEvent) => {
+        if (event.source !== iframeRef.current?.contentWindow) {
+          return;
+        }
         try {
           const parsed =
             typeof event.data === 'string'
               ? (JSON.parse(event.data) as ReaderToAppMessage)
               : (event.data as ReaderToAppMessage);
-          if (parsed && parsed.type) {
-            onMessageRef.current(parsed);
+          if (!parsed || !parsed.type) return;
+          if (
+            renderIdRef.current !== undefined &&
+            parsed.renderId !== renderIdRef.current
+          ) {
+            return;
           }
+          onMessageRef.current(parsed);
         } catch {
           // Ignore non-MindBox window messages
         }
@@ -84,9 +126,14 @@ export const ReaderWebView = memo(
       () => (event: WebViewMessageEvent) => {
         try {
           const parsed = JSON.parse(event.nativeEvent.data) as ReaderToAppMessage;
-          if (parsed && parsed.type) {
-            onMessageRef.current(parsed);
+          if (!parsed || !parsed.type) return;
+          if (
+            renderIdRef.current !== undefined &&
+            parsed.renderId !== renderIdRef.current
+          ) {
+            return;
           }
+          onMessageRef.current(parsed);
         } catch {
           // Ignore malformed bridge payloads
         }
@@ -94,11 +141,56 @@ export const ReaderWebView = memo(
       [],
     );
 
+    const handleNativeLoadStart = useCallback(() => {
+      loadErroredRef.current = false;
+    }, []);
+
+    const handleNativeError = useCallback((event: WebViewErrorEvent) => {
+      loadErroredRef.current = true;
+      const reason =
+        event.nativeEvent?.description || 'Failed to load document.';
+      onLoadErrorRef.current?.(reason);
+    }, []);
+
+    const handleNativeHttpError = useCallback((event: WebViewHttpErrorEvent) => {
+      loadErroredRef.current = true;
+      const status = event.nativeEvent?.statusCode;
+      const desc = event.nativeEvent?.description || 'HTTP load error';
+      onLoadErrorRef.current?.(status ? `${desc} (${status})` : desc);
+    }, []);
+
+    const handleRenderProcessGone = useCallback(
+      (event: WebViewRenderProcessGoneEvent) => {
+        loadErroredRef.current = true;
+        const reason = event.nativeEvent?.didCrash
+          ? 'Document renderer crashed.'
+          : 'Document renderer was terminated by the system.';
+        onLoadErrorRef.current?.(reason);
+      },
+      [],
+    );
+
+    const handleContentProcessDidTerminate = useCallback(() => {
+      loadErroredRef.current = true;
+      onLoadErrorRef.current?.('Document renderer process terminated.');
+    }, []);
+
+    const handleNativeLoadEnd = useCallback((event: WebViewLoadEndEvent) => {
+      if (loadErroredRef.current) return;
+      if (event?.nativeEvent && 'code' in event.nativeEvent) return;
+      onLoadCompleteRef.current?.(renderIdRef.current);
+    }, []);
+
     // Memoize source object reference so parent progress updates never re-serialize large HTML across the bridge.
     const nativeSource = useMemo(() => ({ html }), [html]);
     const bgStyle = useMemo(
       () => ({ backgroundColor: theme.background }),
       [theme.background],
+    );
+
+    const renderBlankError = useCallback(
+      () => <View style={[styles.webview, bgStyle]} />,
+      [bgStyle],
     );
 
     if (Platform.OS === 'web') {
@@ -109,6 +201,12 @@ export const ReaderWebView = memo(
             srcDoc: html,
             sandbox: allowScriptsSandbox ? 'allow-scripts' : 'allow-scripts',
             title: 'MindBox Reader',
+            onLoad: () => {
+              onLoadCompleteRef.current?.(renderIdRef.current);
+            },
+            onError: () => {
+              onLoadErrorRef.current?.('Failed to render document frame.');
+            },
             style: {
               width: '100%',
               height: '100%',
@@ -133,6 +231,13 @@ export const ReaderWebView = memo(
           setSupportMultipleWindows={false}
           mixedContentMode="never"
           onMessage={handleNativeMessage}
+          onLoadStart={handleNativeLoadStart}
+          onError={handleNativeError}
+          onHttpError={handleNativeHttpError}
+          onRenderProcessGone={handleRenderProcessGone}
+          onContentProcessDidTerminate={handleContentProcessDidTerminate}
+          onLoadEnd={handleNativeLoadEnd}
+          renderError={renderBlankError}
           style={[styles.webview, bgStyle]}
         />
       </View>

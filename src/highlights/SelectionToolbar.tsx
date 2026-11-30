@@ -70,7 +70,7 @@ export function SelectionToolbar({
       <View
         style={[
           styles.pill,
-          { backgroundColor: theme.popover, borderColor: theme.border },
+          { backgroundColor: theme.surfaceElevated, borderColor: theme.borderStrong },
         ]}
       >
         {HIGHLIGHT_SWATCHES.map((s) => (
@@ -78,9 +78,15 @@ export function SelectionToolbar({
             key={s.color}
             style={styles.swatchHit}
             onPress={() => onPickColor(s.color)}
+            accessibilityRole="button"
             accessibilityLabel={`Highlight ${s.label}`}
           >
-            <View style={[styles.swatchDot, { backgroundColor: s.hex }]} />
+            <View
+              style={[
+                styles.swatchDot,
+                { backgroundColor: s.hex, borderColor: theme.borderStrong },
+              ]}
+            />
           </TouchableOpacity>
         ))}
 
@@ -89,22 +95,25 @@ export function SelectionToolbar({
         <TouchableOpacity
           style={styles.actionHit}
           onPress={onComment}
+          accessibilityRole="button"
           accessibilityLabel="Add highlight comment"
         >
           <Feather name="message-square" size={18} color={theme.text} />
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.actionHit}
+          style={styles.copyHit}
           onPress={onCopySelectionMd}
-          accessibilityLabel="Copy selected text as Markdown"
+          accessibilityRole="button"
+          accessibilityLabel="Copy selected text"
         >
-          <Text style={[styles.mdLabel, { color: theme.h2 }]}>MD</Text>
+          <Text style={[styles.copyLabel, { color: theme.accent }]}>Copy</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.actionHit}
           onPress={onDismiss}
+          accessibilityRole="button"
           accessibilityLabel="Dismiss selection toolbar"
         >
           <Feather name="x" size={17} color={theme.muted} />
@@ -117,50 +126,57 @@ export function SelectionToolbar({
 const styles = StyleSheet.create({
   wrapper: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 12,
+    right: 12,
     alignItems: 'center',
     zIndex: 40,
   },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 24,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 26,
     borderWidth: 1,
     gap: 2,
     elevation: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.32,
     shadowRadius: 10,
   },
   swatchHit: {
-    minWidth: 40,
+    minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
   swatchDot: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1,
   },
   divider: {
     width: 1,
     height: 22,
-    marginHorizontal: 4,
+    marginHorizontal: 3,
   },
   actionHit: {
-    minWidth: 40,
+    minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 4,
   },
-  mdLabel: {
-    fontSize: 13,
-    fontWeight: '800',
+  copyHit: {
+    minWidth: 48,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+  },
+  copyLabel: {
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });

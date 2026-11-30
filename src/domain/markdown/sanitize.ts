@@ -289,3 +289,231 @@ export function cleanHtml(rawHtml: string): string {
   }
   return `${stylesPrefix.join('\n')}${output}`;
 }
+
+export interface MaskedHtmlBlocks {
+  masked: string;
+  blocks: string[];
+}
+
+export interface MaskHtmlBlocksOptions {
+  /** Whether to also mask `<pre>...</pre>` and `<code>...</code>` blocks (default: true). */
+  includeCode?: boolean;
+  /** Sentinel prefix (defaults to PUA `\uE002MBXBLK` containing no Markdown/LaTeX metacharacters). */
+  prefix?: string;
+  /** Sentinel suffix (defaults to PUA `\uE003`). */
+  suffix?: string;
+}
+
+export interface InlineTagToken {
+  tag: string;
+  isOpen: boolean;
+  isClose: boolean;
+  raw: string;
+}
+
+export interface InlineMaskedHtml {
+  masked: string;
+  inlineTags: InlineTagToken[];
+  blocks: string[];
+}
+
+export const BLOCK_SENTINEL_PREFIX = '\uE002MBXBLK';
+export const BLOCK_SENTINEL_SUFFIX = '\uE003';
+export const INLINE_SENTINEL_PREFIX = '\uE000MBXTAG';
+export const INLINE_SENTINEL_SUFFIX = '\uE001';
+
+const BLOCK_SENTINEL_RE = /\uE002MBXBLK(\d+)\uE003/g;
+const INLINE_SENTINEL_RE = /\uE000MBXTAG(\d+)\uE001/g;
+
+const PROTECTED_WITH_CODE_RE =
+  /<!--[\s\S]*?-->|<style\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/style>|<svg\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/svg>|<script\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/script>|<template\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/template>|<pre\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/pre>|<code\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/code>/gi;
+
+const PROTECTED_NO_CODE_RE =
+  /<!--[\s\S]*?-->|<style\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/style>|<svg\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/svg>|<script\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/script>|<template\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/template>/gi;
+
+const HTML_TAG_WITH_ATTRS_RE =
+  /<(\/?)([A-Za-z][A-Za-z0-9:-]*)(\s(?:"[^"]*"|'[^']*'|[^>"'])*|\s*\/?)>/g;
+
+const ANY_OPEN_TAG_RE =
+  /<[A-Za-z][A-Za-z0-9:-]*((?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?)\s*\/?>/g;
+
+const TAG_ATTR_RE =
+  /\s+([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Masks protected HTML blocks (`<style>`, `<svg>`, `<script>`, `<template>`, comments,
+ * and optionally `<pre>`/`<code>`) using Private-Use-Area sentinels with zero LaTeX/Markdown metacharacters.
+ */
+export function maskHtmlBlocks(
+  html: string,
+  options: MaskHtmlBlocksOptions = {},
+): MaskedHtmlBlocks {
+  const {
+    includeCode = true,
+    prefix = BLOCK_SENTINEL_PREFIX,
+    suffix = BLOCK_SENTINEL_SUFFIX,
+  } = options;
+  const blocks: string[] = [];
+  const pattern = includeCode ? PROTECTED_WITH_CODE_RE : PROTECTED_NO_CODE_RE;
+  pattern.lastIndex = 0;
+
+  const masked = html.replace(pattern, (block) => {
+    const idx = blocks.length;
+    blocks.push(block);
+    return `${prefix}${idx}${suffix}`;
+  });
+
+  return { masked, blocks };
+}
+
+/**
+ * Restores blocks previously masked by `maskHtmlBlocks`.
+ */
+export function restoreHtmlBlocks(
+  html: string,
+  blocks: string[],
+  prefix = BLOCK_SENTINEL_PREFIX,
+  suffix = BLOCK_SENTINEL_SUFFIX,
+): string {
+  if (blocks.length === 0) return html;
+  const re =
+    prefix === BLOCK_SENTINEL_PREFIX && suffix === BLOCK_SENTINEL_SUFFIX
+      ? BLOCK_SENTINEL_RE
+      : new RegExp(`${escapeRegExp(prefix)}(\\d+)${escapeRegExp(suffix)}`, 'g');
+  re.lastIndex = 0;
+  return html.replace(re, (_m, idxStr: string) => {
+    return blocks[parseInt(idxStr, 10)] ?? '';
+  });
+}
+
+/**
+ * Masks protected container blocks plus individual HTML tags so inline syntax transforms
+ * (math, `==highlight==`) preserve safe inline formatting tags while never crossing block boundaries
+ * or rewriting attribute values.
+ */
+export function maskHtmlForInlineSyntax(
+  html: string,
+  safeInlineTags: ReadonlySet<string>,
+): InlineMaskedHtml {
+  const { masked: blocksMasked, blocks } = maskHtmlBlocks(html, {
+    includeCode: true,
+  });
+  const inlineTags: InlineTagToken[] = [];
+
+  HTML_TAG_WITH_ATTRS_RE.lastIndex = 0;
+  const masked = blocksMasked.replace(
+    HTML_TAG_WITH_ATTRS_RE,
+    (full, slash: string, tagName: string, rest: string) => {
+      const lowerTag = tagName.toLowerCase();
+      if (safeInlineTags.has(lowerTag)) {
+        const isClose = slash === '/';
+        const isSelfClosing = !isClose && /\/\s*$/.test(rest);
+        const idx = inlineTags.length;
+        inlineTags.push({
+          tag: lowerTag,
+          isOpen: !isClose && !isSelfClosing,
+          isClose,
+          raw: full,
+        });
+        return `${INLINE_SENTINEL_PREFIX}${idx}${INLINE_SENTINEL_SUFFIX}`;
+      }
+      const blkIdx = blocks.length;
+      blocks.push(full);
+      return `${BLOCK_SENTINEL_PREFIX}${blkIdx}${BLOCK_SENTINEL_SUFFIX}`;
+    },
+  );
+
+  return { masked, inlineTags, blocks };
+}
+
+/**
+ * Verifies that an inline expression contains no block sentinels (`\uE002`)
+ * and that any inline formatting tag sentinels (`\uE000`) inside it are properly balanced.
+ */
+export function hasBalancedInlineTags(
+  expr: string,
+  inlineTags: readonly InlineTagToken[],
+): boolean {
+  if (expr.includes('\uE002')) return false;
+  if (!expr.includes('\uE000')) return true;
+
+  const stack: string[] = [];
+  INLINE_SENTINEL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_SENTINEL_RE.exec(expr)) !== null) {
+    const token = inlineTags[parseInt(m[1], 10)];
+    if (!token) return false;
+    if (token.isOpen) {
+      stack.push(token.tag);
+    } else if (token.isClose) {
+      if (stack.length === 0 || stack[stack.length - 1] !== token.tag) {
+        return false;
+      }
+      stack.pop();
+    }
+  }
+  return stack.length === 0;
+}
+
+/**
+ * Restores only inline tag sentinels (`\uE000MBXTAG...\uE001`).
+ */
+export function restoreInlineTags(
+  html: string,
+  inlineTags: readonly InlineTagToken[],
+): string {
+  if (inlineTags.length === 0 || !html.includes('\uE000')) return html;
+  INLINE_SENTINEL_RE.lastIndex = 0;
+  return html.replace(INLINE_SENTINEL_RE, (_m, idxStr: string) => {
+    return inlineTags[parseInt(idxStr, 10)]?.raw ?? '';
+  });
+}
+
+/**
+ * Restores both inline tag sentinels and protected block sentinels produced by `maskHtmlForInlineSyntax`.
+ */
+export function restoreInlineMaskedHtml(
+  html: string,
+  inlineTags: readonly InlineTagToken[],
+  blocks: string[],
+): string {
+  return restoreHtmlBlocks(restoreInlineTags(html, inlineTags), blocks);
+}
+
+/**
+ * Reads an attribute value from an HTML tag's attribute substring without falsely matching
+ * `data-*` prefixes (e.g. `data-id`) or text inside other attributes' quotes.
+ */
+export function getHtmlTagAttr(attrs: string, attrName: string): string | null {
+  if (!attrs) return null;
+  const target = attrName.toLowerCase();
+  const input = /^\s/.test(attrs) ? attrs : ` ${attrs}`;
+  TAG_ATTR_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TAG_ATTR_RE.exec(input)) !== null) {
+    if (m[1].toLowerCase() === target) {
+      return m[2] ?? m[3] ?? m[4] ?? '';
+    }
+  }
+  return null;
+}
+
+/**
+ * Collects all non-empty explicit `id` attribute values across opening tags in an HTML string.
+ */
+export function collectExplicitElementIds(html: string): Set<string> {
+  const ids = new Set<string>();
+  ANY_OPEN_TAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ANY_OPEN_TAG_RE.exec(html)) !== null) {
+    const attrs = m[1];
+    if (!attrs) continue;
+    const idVal = getHtmlTagAttr(attrs, 'id');
+    if (idVal) ids.add(idVal);
+  }
+  return ids;
+}

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Alert, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +14,8 @@ import {
   ScreenTransition,
 } from '../../src/components';
 
+const EMPTY_EXCLUDE_IDS: string[] = [];
+
 export default function FolderScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -23,6 +25,12 @@ export default function FolderScreen() {
 
   const currentFolder =
     breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1] : null;
+  const currentFolderId = currentFolder?.id ?? null;
+
+  const moveExcludeIds = useMemo(
+    () => (currentFolderId ? [currentFolderId] : EMPTY_EXCLUDE_IDS),
+    [currentFolderId],
+  );
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -31,39 +39,51 @@ export default function FolderScreen() {
 
   const handleOpenDeleteCurrent = async () => {
     if (!currentFolder) return;
-    const db = getDB();
-    const subIds = await db.getSubfolderIds(currentFolder.id);
-    const allFolderIds = [currentFolder.id, ...subIds];
-    const notesArrays = await Promise.all(
-      allFolderIds.map((fid) => db.getNotes(fid)),
-    );
-    const allNotes = notesArrays.flat();
-    const highlightsArrays = await Promise.all(
-      allNotes.map((n) => db.getHighlights(n.id)),
-    );
-    const totalHighlights = highlightsArrays.reduce(
-      (sum, list) => sum + list.length,
-      0,
-    );
+    try {
+      const db = getDB();
+      const subIds = await db.getSubfolderIds(currentFolder.id);
+      const allFolderIds = [currentFolder.id, ...subIds];
+      const [notesArrays, filesArrays] = await Promise.all([
+        Promise.all(allFolderIds.map((fid) => db.getNoteSummaries(fid))),
+        Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
+      ]);
+      const allNotes = notesArrays.flat();
+      const allFiles = filesArrays.flat();
+      const highlightsArrays = await Promise.all(
+        allNotes.map((n) => db.getHighlights(n.id)),
+      );
+      const totalHighlights = highlightsArrays.reduce(
+        (sum, list) => sum + list.length,
+        0,
+      );
 
-    const parts: string[] = [];
-    if (subIds.length > 0) {
-      parts.push(`${subIds.length} subfolder${subIds.length === 1 ? '' : 's'}`);
-    }
-    if (allNotes.length > 0) {
-      parts.push(`${allNotes.length} note${allNotes.length === 1 ? '' : 's'}`);
-    }
-    if (totalHighlights > 0) {
-      parts.push(
-        `${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`,
+      const parts: string[] = [];
+      if (subIds.length > 0) {
+        parts.push(`${subIds.length} subfolder${subIds.length === 1 ? '' : 's'}`);
+      }
+      if (allNotes.length > 0) {
+        parts.push(`${allNotes.length} note${allNotes.length === 1 ? '' : 's'}`);
+      }
+      if (allFiles.length > 0) {
+        parts.push(`${allFiles.length} file${allFiles.length === 1 ? '' : 's'}`);
+      }
+      if (totalHighlights > 0) {
+        parts.push(
+          `${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`,
+        );
+      }
+
+      setDeleteInfo(
+        parts.length > 0
+          ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
+          : 'This folder is empty. This cannot be undone.',
+      );
+    } catch (err) {
+      Alert.alert(
+        'Error',
+        err instanceof Error ? err.message : 'Unable to inspect folder contents.',
       );
     }
-
-    setDeleteInfo(
-      parts.length > 0
-        ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
-        : 'This folder is empty. This cannot be undone.',
-    );
   };
 
   return (
@@ -146,8 +166,15 @@ export default function FolderScreen() {
             initialValue={currentFolder.name}
             submitLabel="Save"
             onSubmit={async (name) => {
-              await renameFolder(currentFolder.id, name);
-              setRenameOpen(false);
+              try {
+                await renameFolder(currentFolder.id, name);
+                setRenameOpen(false);
+              } catch (err) {
+                Alert.alert(
+                  'Rename failed',
+                  err instanceof Error ? err.message : 'Unable to rename folder.',
+                );
+              }
             }}
             onCancel={() => setRenameOpen(false)}
           />
@@ -155,10 +182,17 @@ export default function FolderScreen() {
           <MovePicker
             visible={moveOpen}
             itemTitle={currentFolder.name}
-            excludeIds={[currentFolder.id]}
+            excludeIds={moveExcludeIds}
             onSelect={async (targetId) => {
-              await moveItem('folder', currentFolder.id, targetId);
-              setMoveOpen(false);
+              try {
+                await moveItem('folder', currentFolder.id, targetId);
+                setMoveOpen(false);
+              } catch (err) {
+                Alert.alert(
+                  'Move failed',
+                  err instanceof Error ? err.message : 'Unable to move folder.',
+                );
+              }
             }}
             onCancel={() => setMoveOpen(false)}
           />
@@ -168,13 +202,21 @@ export default function FolderScreen() {
             title={`Delete "${currentFolder.name}"?`}
             message={deleteInfo ?? ''}
             onConfirm={async () => {
-              const parentId = currentFolder.parentId;
-              await deleteFolder(currentFolder.id);
-              setDeleteInfo(null);
-              if (parentId) {
-                router.replace(`/folder/${parentId}`);
-              } else {
-                router.replace('/');
+              try {
+                const parentId = currentFolder.parentId;
+                await deleteFolder(currentFolder.id);
+                setDeleteInfo(null);
+                if (parentId) {
+                  router.replace(`/folder/${parentId}`);
+                } else {
+                  router.replace('/');
+                }
+              } catch (err) {
+                setDeleteInfo(null);
+                Alert.alert(
+                  'Delete failed',
+                  err instanceof Error ? err.message : 'Unable to delete folder.',
+                );
               }
             }}
             onCancel={() => setDeleteInfo(null)}

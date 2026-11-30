@@ -1,11 +1,15 @@
 import { FakeDB } from '../fake-db';
+import { MAX_FILE_BYTES } from '../file-import';
 import {
   extractFileNameFromUri,
   handleIncomingShareBatch,
+  handleIncomingShareBatchDetailed,
   handleIncomingSharePayload,
   handleIncomingUrl,
   isFileShareUrl,
 } from '../intent-handler';
+
+const mockDelete = jest.fn();
 
 jest.mock('expo-document-picker', () => ({
   getDocumentAsync: jest.fn(),
@@ -22,7 +26,7 @@ jest.mock('expo-file-system', () => ({
     size: 1024,
     exists: true,
     copy: jest.fn().mockResolvedValue(undefined),
-    delete: jest.fn(),
+    delete: mockDelete,
     text: jest.fn().mockResolvedValue('<h1>From Intent URI</h1><p>Hello</p>'),
   })),
 }));
@@ -33,6 +37,7 @@ describe('Android share & view intent handler', () => {
   beforeEach(async () => {
     db = new FakeDB();
     await db.initialize();
+    jest.clearAllMocks();
   });
 
   it('recognizes file share URLs vs internal app deep links', () => {
@@ -43,16 +48,21 @@ describe('Android share & view intent handler', () => {
     expect(isFileShareUrl(null)).toBe(false);
   });
 
-  it('extracts decoded filenames from file:// and content:// URIs', () => {
+  it('extracts decoded filenames from file:// and content:// URIs and strips UUID cache prefix', () => {
     expect(
       extractFileNameFromUri('file:///storage/emulated/0/Download/My%20Lecture.md'),
     ).toBe('My Lecture.md');
     expect(
       extractFileNameFromUri('content://provider/files/notes.html?version=1'),
     ).toBe('notes.html');
+    expect(
+      extractFileNameFromUri(
+        'file:///cache/mindbox-share/550e8400-e29b-41d4-a716-446655440000_lecture.pdf',
+      ),
+    ).toBe('lecture.pdf');
   });
 
-  it('imports native share payloads for markdown, html, and text snippets', async () => {
+  it('imports native share payloads for markdown, html, extensionless text/html, and text snippets', async () => {
     const mdNote = await handleIncomingSharePayload(db, {
       uri: 'content://myfiles/101',
       fileName: 'summary.md',
@@ -71,6 +81,14 @@ describe('Android share & view intent handler', () => {
     expect(htmlNote?.title).toBe('lecture');
     expect(htmlNote?.format).toBe('html');
 
+    const extensionlessHtml = await handleIncomingSharePayload(db, {
+      content: 'Plain fragment shared with text/html MIME',
+      subject: 'Web Snippet',
+      mimeType: 'text/html',
+    });
+    expect(extensionlessHtml?.title).toBe('Web Snippet');
+    expect(extensionlessHtml?.format).toBe('html');
+
     const textNote = await handleIncomingSharePayload(db, {
       content: 'Quick shared snippet',
       subject: 'Class Reminder',
@@ -78,6 +96,17 @@ describe('Android share & view intent handler', () => {
     });
     expect(textNote?.title).toBe('Class Reminder');
     expect(textNote?.format).toBe('markdown');
+  });
+
+  it('forwards sizeBytes for inline EXTRA_TEXT shares', async () => {
+    await expect(
+      handleIncomingSharePayload(db, {
+        content: 'Small preview string',
+        subject: 'Huge Text',
+        mimeType: 'text/plain',
+        sizeBytes: MAX_FILE_BYTES + 1,
+      }),
+    ).rejects.toThrow('too large');
   });
 
   it('imports files directly from incoming content:// / file:// URLs', async () => {
@@ -111,8 +140,9 @@ describe('Android share & view intent handler', () => {
       {
         items: [
           {
-            cacheUri: 'file:///cache/share/lecture.pdf',
-            fileName: 'lecture.pdf',
+            cacheUri:
+              'file:///cache/share/550e8400-e29b-41d4-a716-446655440000_lecture.pdf',
+            fileName: null,
             mimeType: 'application/pdf',
             sizeBytes: 50000,
           },
@@ -137,5 +167,51 @@ describe('Android share & view intent handler', () => {
     expect((await db.getNotes(folder.id)).map((n) => n.title)).toEqual(['lab']);
     const files = await db.getFiles(folder.id);
     expect(files.map((f) => f.fileKind).sort()).toEqual(['pdf', 'powerpoint']);
+    expect(files.find((f) => f.fileKind === 'pdf')?.name).toBe('lecture');
+  });
+
+  it('surfaces partial errors without discarding partial successes and cleans up error cache files', async () => {
+    const partialErrors: string[] = [];
+    const detailed = await handleIncomingShareBatchDetailed(db, {
+      items: [
+        {
+          content: '# Valid Note\nSaved cleanly',
+          fileName: 'valid.md',
+          mimeType: 'text/markdown',
+        },
+        {
+          cacheUri: 'file:///cache/mindbox-share/bad.pdf',
+          fileName: 'bad.pdf',
+          error: 'File is too large to import (maximum 100 MB).',
+        },
+      ],
+    });
+
+    expect(detailed.items).toHaveLength(1);
+    expect(detailed.partialErrors).toEqual([
+      'bad.pdf: File is too large to import (maximum 100 MB).',
+    ]);
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+
+    const compatItems = await handleIncomingShareBatch(
+      db,
+      {
+        items: [
+          {
+            content: '# Second Note',
+            fileName: 'second.md',
+            mimeType: 'text/markdown',
+          },
+          {
+            fileName: 'empty.md',
+            content: '   ',
+          },
+        ],
+      },
+      null,
+      (errs) => partialErrors.push(...errs),
+    );
+    expect(compatItems).toHaveLength(1);
+    expect(partialErrors).toEqual(['empty.md: File is empty.']);
   });
 });

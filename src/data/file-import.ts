@@ -4,15 +4,23 @@ import { File } from 'expo-file-system';
 import type { MindBoxDB } from './db-interface';
 import {
   classifyFile,
+  cleanupTempCacheUri,
+  deleteStoredFile,
+  getFileExtension,
+  getUtf8ByteLength,
+  MAX_ATTACHMENT_FILE_BYTES,
+  MAX_TEXT_FILE_BYTES,
   persistAttachmentFile,
   stripFileExtension,
 } from './file-storage';
 import type { FolderFile, Note } from './types';
 
+export { getUtf8ByteLength };
+
 export const LARGE_FILE_BYTES = 1024 * 1024; // 1 MB for text notes
-export const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for text notes
+export const MAX_FILE_BYTES = MAX_TEXT_FILE_BYTES; // 10 MB for text notes
 export const LARGE_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB for binary attachments
-export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // 100 MB max attachment
+export const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_FILE_BYTES; // 100 MB max attachment
 
 const HTML_EXTENSIONS = new Set(['.html', '.htm', '.xhtml']);
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.txt']);
@@ -20,35 +28,68 @@ const ALL_SUPPORTED_TEXT_EXTENSIONS = new Set([
   ...HTML_EXTENSIONS,
   ...MARKDOWN_EXTENSIONS,
 ]);
+const HTML_SNIFF_CHARS = 16384;
 
-function getExtension(name: string): string {
-  const clean = name.split('?')[0].split('#')[0].trim();
-  const lastSlash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
-  const base = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
-  const dotIdx = base.lastIndexOf('.');
-  if (dotIdx <= 0) return '';
-  return base.slice(dotIdx).toLowerCase();
+function getPositiveSize(value?: number | null): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function getKnownUriByteSize(
+  uri: string,
+  reportedSize?: number,
+  webFile?: Blob,
+): number | undefined {
+  const candidates: number[] = [];
+  const explicit = getPositiveSize(reportedSize);
+  if (explicit !== undefined) candidates.push(explicit);
+  const blobSize = getPositiveSize(webFile?.size);
+  if (blobSize !== undefined) candidates.push(blobSize);
+  if (Platform.OS !== 'web' && uri.trim().toLowerCase().startsWith('file://')) {
+    try {
+      const file = new File(uri);
+      const localSize = getPositiveSize(file.size);
+      if (localSize !== undefined) candidates.push(localSize);
+    } catch {
+      // Ignore pre-read stat errors and fall back to stream/read checks
+    }
+  }
+  return candidates.length > 0 ? Math.max(...candidates) : undefined;
 }
 
 /**
  * Detects whether an imported text file should be stored as 'markdown' or 'html'
- * using its filename extension first, falling back to content inspection.
+ * using its filename extension first, then MIME type, falling back to content inspection.
  */
 export function detectFormatFromFilename(
   name: string,
   content?: string,
+  mimeType?: string | null,
 ): 'markdown' | 'html' {
-  const ext = getExtension(name);
+  const ext = getFileExtension(name);
   if (HTML_EXTENSIONS.has(ext)) return 'html';
   if (MARKDOWN_EXTENSIONS.has(ext)) return 'markdown';
 
+  const normalizedMime = (mimeType ?? '').toLowerCase().split(';')[0].trim();
+  if (normalizedMime === 'text/html' || normalizedMime === 'application/xhtml+xml') {
+    const classified = classifyFile(name, mimeType);
+    if (classified.category === 'note' && classified.format === 'html') {
+      return 'html';
+    }
+  }
+
   if (content) {
-    const trimmed = content.trimStart();
+    const trimmed = content.trimStart().slice(0, HTML_SNIFF_CHARS);
+    const withoutFences = trimmed.replace(/```[\s\S]*?```/g, '');
     if (
       /^<!doctype\s+html\b/i.test(trimmed) ||
       /^<html[\s>]/i.test(trimmed) ||
-      /<(head|body|table|article|section|div|h[1-6]|p)\b[^>]*>[\s\S]*<\/\1>/i.test(
-        trimmed.slice(0, 2000),
+      /^<(?:svg|style|script|head|body|main|header|footer|nav|article|section|div|table|ul|ol|pre|figure|details|h[1-6]|p|span)\b[^>]*>/i.test(
+        trimmed,
+      ) ||
+      /<(head|body|table|article|section|div|main|header|footer|nav|figure|details|ul|ol|pre|svg|style|script|span|h[1-6]|p)\b[^>]*>[\s\S]*<\/\1>/i.test(
+        withoutFences,
       )
     ) {
       return 'html';
@@ -66,7 +107,7 @@ export function extractTitleFromFilename(fileName: string): string {
   const lastSlash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
   let base = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
 
-  const ext = getExtension(base);
+  const ext = getFileExtension(base);
   if (ext && ALL_SUPPORTED_TEXT_EXTENSIONS.has(ext)) {
     base = base.slice(0, -ext.length);
   }
@@ -87,7 +128,7 @@ export function isSupportedTextDocument(
     return false;
   }
 
-  const ext = getExtension(fileName);
+  const ext = getFileExtension(fileName);
   if (ALL_SUPPORTED_TEXT_EXTENSIONS.has(ext)) return true;
 
   const normalizedMime = (mimeType ?? '').toLowerCase().split(';')[0].trim();
@@ -193,7 +234,10 @@ export async function importFileContent(
   params: ImportContentParams,
 ): Promise<ImportedNoteResult> {
   const { content, fileName, folderId, mimeType, size } = params;
-  const byteLength = size ?? content.length;
+  const actualBytes = getUtf8ByteLength(content);
+  const reportedSize = getPositiveSize(size);
+  const byteLength =
+    reportedSize !== undefined ? Math.max(reportedSize, actualBytes) : actualBytes;
 
   if (byteLength > MAX_FILE_BYTES) {
     throw new Error('File is too large to import (maximum 10 MB).');
@@ -208,7 +252,7 @@ export async function importFileContent(
   }
 
   const normalizedContent = content.replace(/^\uFEFF/, '');
-  const format = detectFormatFromFilename(fileName, normalizedContent);
+  const format = detectFormatFromFilename(fileName, normalizedContent, mimeType);
   const title = extractTitleFromFilename(fileName);
 
   const created = await db.createNote(title, format, folderId, normalizedContent);
@@ -235,7 +279,8 @@ export async function importFileFromUri(
   db: MindBoxDB,
   params: ImportUriParams,
 ): Promise<ImportedNoteResult> {
-  if (params.size !== undefined && params.size > MAX_FILE_BYTES) {
+  const preReadSize = getKnownUriByteSize(params.uri, params.size, params.webFile);
+  if (preReadSize !== undefined && preReadSize > MAX_FILE_BYTES) {
     throw new Error('File is too large to import (maximum 10 MB).');
   }
 
@@ -275,10 +320,16 @@ export async function importAnyFileFromUri(
   const classified = classifyFile(params.fileName, params.mimeType);
 
   if (classified.category === 'note') {
-    const content =
-      params.textContent !== undefined && params.textContent !== null
-        ? params.textContent
-        : await readFileContent(params.uri, params.webFile);
+    let content: string;
+    if (params.textContent !== undefined && params.textContent !== null) {
+      content = params.textContent;
+    } else {
+      const preReadSize = getKnownUriByteSize(params.uri, params.size, params.webFile);
+      if (preReadSize !== undefined && preReadSize > MAX_FILE_BYTES) {
+        throw new Error('File is too large to import (maximum 10 MB).');
+      }
+      content = await readFileContent(params.uri, params.webFile);
+    }
 
     const res = await importFileContent(db, {
       content,
@@ -295,7 +346,8 @@ export async function importAnyFileFromUri(
     };
   }
 
-  if (params.size !== undefined && params.size > MAX_ATTACHMENT_BYTES) {
+  const preCopySize = getKnownUriByteSize(params.uri, params.size, params.webFile);
+  if (preCopySize !== undefined && preCopySize > MAX_ATTACHMENT_BYTES) {
     throw new Error('File is too large to import (maximum 100 MB).');
   }
 
@@ -307,27 +359,32 @@ export async function importAnyFileFromUri(
     webBlob: params.webFile,
   });
 
-  if (persisted.sizeBytes > MAX_ATTACHMENT_BYTES) {
-    throw new Error('File is too large to import (maximum 100 MB).');
+  try {
+    if (persisted.sizeBytes > MAX_ATTACHMENT_BYTES) {
+      throw new Error('File is too large to import (maximum 100 MB).');
+    }
+
+    const cleanName = stripFileExtension(params.fileName);
+    const createdFile = await db.createFile({
+      folderId: params.folderId,
+      name: cleanName,
+      fileKind: persisted.fileKind,
+      extension: persisted.extension,
+      mimeType: persisted.mimeType,
+      localUri: persisted.localUri,
+      sizeBytes: persisted.sizeBytes,
+    });
+
+    return {
+      kind: 'file',
+      file: createdFile,
+      fileName: params.fileName,
+      isLarge: persisted.sizeBytes >= LARGE_ATTACHMENT_BYTES,
+    };
+  } catch (err) {
+    await deleteStoredFile(persisted.localUri);
+    throw err;
   }
-
-  const cleanName = stripFileExtension(params.fileName);
-  const createdFile = await db.createFile({
-    folderId: params.folderId,
-    name: cleanName,
-    fileKind: persisted.fileKind,
-    extension: persisted.extension,
-    mimeType: persisted.mimeType,
-    localUri: persisted.localUri,
-    sizeBytes: persisted.sizeBytes,
-  });
-
-  return {
-    kind: 'file',
-    file: createdFile,
-    fileName: params.fileName,
-    isLarge: persisted.sizeBytes >= LARGE_ATTACHMENT_BYTES,
-  };
 }
 
 export type PickAndImportFilesResult =
@@ -373,6 +430,8 @@ export async function pickAndImportFiles(
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to import file.';
       errors.push(`${asset.name || 'File'}: ${msg}`);
+    } finally {
+      cleanupTempCacheUri(asset.uri);
     }
   }
 
@@ -419,19 +478,23 @@ export async function pickAndImportFile(
   }
 
   const asset = result.assets[0];
-  const imported = await importFileFromUri(db, {
-    uri: asset.uri,
-    fileName: asset.name || 'Imported Note',
-    folderId,
-    mimeType: asset.mimeType,
-    size: asset.size,
-    webFile: asset.file,
-  });
+  try {
+    const imported = await importFileFromUri(db, {
+      uri: asset.uri,
+      fileName: asset.name || 'Imported Note',
+      folderId,
+      mimeType: asset.mimeType,
+      size: asset.size,
+      webFile: asset.file,
+    });
 
-  return {
-    canceled: false,
-    note: imported.note,
-    fileName: asset.name || imported.note.title,
-    isLarge: imported.isLarge,
-  };
+    return {
+      canceled: false,
+      note: imported.note,
+      fileName: asset.name || imported.note.title,
+      isLarge: imported.isLarge,
+    };
+  } finally {
+    cleanupTempCacheUri(asset.uri);
+  }
 }

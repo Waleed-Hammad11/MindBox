@@ -24,12 +24,14 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const theme = useTheme();
-  const confirmBg = confirmTone === 'primary' ? theme.h2 : theme.danger;
+  const confirmBg = confirmTone === 'primary' ? theme.accent : theme.danger;
+  const confirmFg = confirmTone === 'primary' ? theme.onAccent : theme.onDanger;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { backgroundColor: theme.scrim }]}>
         <View
+          accessibilityViewIsModal={true}
           style={[
             styles.dialog,
             { backgroundColor: theme.surface, borderColor: theme.border },
@@ -38,7 +40,7 @@ export function ConfirmDialog({
           <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
           <Text style={[styles.message, { color: theme.muted }]}>{message}</Text>
           {linkPreview ? (
-            <Text style={[styles.linkPreview, { color: theme.h2 }]} numberOfLines={2}>
+            <Text style={[styles.linkPreview, { color: theme.accent }]} numberOfLines={2}>
               {linkPreview}
             </Text>
           ) : null}
@@ -47,6 +49,7 @@ export function ConfirmDialog({
               style={[styles.button, { backgroundColor: theme.panel2 }]}
               onPress={onCancel}
               activeOpacity={0.75}
+              accessibilityRole="button"
             >
               <Text style={[styles.buttonText, { color: theme.text }]}>Cancel</Text>
             </TouchableOpacity>
@@ -54,8 +57,9 @@ export function ConfirmDialog({
               style={[styles.button, { backgroundColor: confirmBg }]}
               onPress={onConfirm}
               activeOpacity={0.8}
+              accessibilityRole="button"
             >
-              <Text style={[styles.buttonText, { color: '#fff' }]}>{confirmLabel}</Text>
+              <Text style={[styles.buttonText, { color: confirmFg }]}>{confirmLabel}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -67,7 +71,6 @@ export function ConfirmDialog({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,

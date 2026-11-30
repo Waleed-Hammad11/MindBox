@@ -14,6 +14,7 @@ export {
   computeNoteStats,
   computeNoteStatsFromHtml,
   stripBodyTags,
+  extractReadablePlainText,
   extractSectionMarkdown,
   type TocTreeNode,
   type NoteStats,

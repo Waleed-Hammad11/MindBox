@@ -4,11 +4,13 @@ import { useTheme } from '../theme';
 
 interface ProgressBarProps {
   progress: number; // 0..1
+  visible?: boolean;
 }
 
-export function ProgressBar({ progress }: ProgressBarProps) {
+export function ProgressBar({ progress, visible = true }: ProgressBarProps) {
   const theme = useTheme();
-  const clamped = Math.max(0, Math.min(1, progress));
+  const safeProgress = Number.isFinite(progress) ? progress : 0;
+  const clamped = Math.max(0, Math.min(1, safeProgress));
   const anim = useRef(new Animated.Value(clamped)).current;
 
   useEffect(() => {
@@ -24,12 +26,20 @@ export function ProgressBar({ progress }: ProgressBarProps) {
     outputRange: ['0%', '100%'],
   });
 
+  if (!visible) {
+    return <View style={styles.collapsed} accessible={false} />;
+  }
+
   return (
-    <View style={[styles.track, { backgroundColor: theme.border }]}>
+    <View
+      accessibilityRole="progressbar"
+      accessibilityValue={{ min: 0, max: 100, now: Math.round(clamped * 100) }}
+      style={[styles.track, { backgroundColor: theme.border }]}
+    >
       <Animated.View
         style={[
           styles.fill,
-          { backgroundColor: theme.h2, width: widthInterpolated },
+          { backgroundColor: theme.accent, width: widthInterpolated },
         ]}
       />
     </View>
@@ -39,6 +49,11 @@ export function ProgressBar({ progress }: ProgressBarProps) {
 const styles = StyleSheet.create({
   track: {
     height: 3,
+    width: '100%',
+    overflow: 'hidden',
+  },
+  collapsed: {
+    height: 0,
     width: '100%',
     overflow: 'hidden',
   },

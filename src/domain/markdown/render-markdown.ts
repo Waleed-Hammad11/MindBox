@@ -1,12 +1,61 @@
 import MarkdownIt from 'markdown-it';
-import type { Note } from '../../data/types';
-import { cleanHtml } from './sanitize';
+import type { Direction, Note } from '../../data/types';
+import {
+  cleanHtml,
+  collectExplicitElementIds,
+  getHtmlTagAttr,
+  hasBalancedInlineTags,
+  maskHtmlBlocks,
+  maskHtmlForInlineSyntax,
+  restoreHtmlBlocks,
+  restoreInlineMaskedHtml,
+} from './sanitize';
 import {
   extractMathFromMarkdown,
   restoreMathPlaceholders,
   renderMathInHtml,
 } from './math';
 import { enhanceCodeBlocks } from './highlight-code';
+
+export interface RenderNoteBodyOptions {
+  /** Whether to stamp `dir="auto"` (or explicit `direction`) on blocks lacking `dir`. Defaults to `true`. */
+  autoDir?: boolean;
+  /** Explicit document direction (`'auto' | 'rtl' | 'ltr'`). When omitted, defaults to `'auto'`. */
+  direction?: Direction;
+}
+
+const SAFE_HIGHLIGHT_INLINE_TAGS = new Set([
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  's',
+  'del',
+  'mark',
+  'span',
+  'sub',
+  'sup',
+  'small',
+  'a',
+]);
+
+const AUTO_DIR_BODY_TAGS = new Set([
+  'p',
+  'li',
+  'blockquote',
+  'h4',
+  'h5',
+  'h6',
+  'th',
+  'td',
+]);
+
+const OPEN_TAG_RE =
+  /<([A-Za-z][A-Za-z0-9:-]*)((?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?)(\s*\/?)>/g;
+
+const ANY_TAG_RE =
+  /<(\/?)([A-Za-z][A-Za-z0-9:-]*)(\s(?:"[^"]*"|'[^']*'|[^>"'])*|\s*\/?)>/g;
 
 const md = new MarkdownIt({
   html: true,
@@ -20,18 +69,22 @@ const commentMd = new MarkdownIt({
   breaks: true,
 });
 
-function transformCallouts(html: string): string {
+function transformCallouts(html: string, firstParaDirAttr = ''): string {
   let out = html.replace(
     /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!(note|tip|info)\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
     (_m, _kind: string, firstPara: string, rest: string) => {
-      const pHtml = firstPara.trim() ? `<p dir="auto">${firstPara}</p>` : '';
+      const pHtml = firstPara.trim()
+        ? `<p${firstParaDirAttr}>${firstPara}</p>`
+        : '';
       return `<div class="box">${pHtml}${rest}</div>`;
     },
   );
   out = out.replace(
     /<blockquote>\s*<p(?:\s+dir="[^"]*")?>\[!(gold|warning|important|caution)\]\s*([\s\S]*?)<\/p>([\s\S]*?)<\/blockquote>/gi,
     (_m, _kind: string, firstPara: string, rest: string) => {
-      const pHtml = firstPara.trim() ? `<p dir="auto">${firstPara}</p>` : '';
+      const pHtml = firstPara.trim()
+        ? `<p${firstParaDirAttr}>${firstPara}</p>`
+        : '';
       return `<div class="gold">${pHtml}${rest}</div>`;
     },
   );
@@ -39,26 +92,38 @@ function transformCallouts(html: string): string {
 }
 
 function transformInlineHighlights(html: string): string {
-  const preserved: string[] = [];
-  const masked = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/gi, (block) => {
-    const token = `__MINDBOX_HL_${preserved.length}__`;
-    preserved.push(block);
-    return token;
-  });
-
-  const transformed = masked.replace(
-    /==([^\n=][\s\S]*?[^\n=]|[^\n=])==/g,
-    '<mark class="md-hl" data-color="yellow">$1</mark>',
+  const { masked, inlineTags, blocks } = maskHtmlForInlineSyntax(
+    html,
+    SAFE_HIGHLIGHT_INLINE_TAGS,
   );
+  const highlightRe = /==([^\n=\uE002](?:[^\uE002]*?[^\n=\uE002])?)==/g;
 
-  return transformed.replace(/__MINDBOX_HL_(\d+)__/g, (_m, idx: string) => {
-    return preserved[parseInt(idx, 10)] ?? '';
-  });
+  let out = '';
+  let cursor = 0;
+  let m: RegExpExecArray | null;
+  while ((m = highlightRe.exec(masked)) !== null) {
+    const inner = m[1];
+    if (!hasBalancedInlineTags(inner, inlineTags)) {
+      const openEnd = m.index + 2;
+      out += masked.slice(cursor, openEnd);
+      cursor = openEnd;
+      highlightRe.lastIndex = openEnd;
+      continue;
+    }
+    out +=
+      masked.slice(cursor, m.index) +
+      `<mark class="md-hl" data-color="yellow">${inner}</mark>`;
+    cursor = highlightRe.lastIndex;
+  }
+
+  const transformed = cursor === 0 ? masked : out + masked.slice(cursor);
+  return restoreInlineMaskedHtml(transformed, inlineTags, blocks);
 }
 
 function transformTaskLists(html: string): string {
+  const { masked, blocks } = maskHtmlBlocks(html);
   let taskIdx = 0;
-  return html.replace(
+  const transformed = masked.replace(
     /<li>\s*(<p(?:\s[^>]*)?>)?\s*\[([ xX])\]\s*/g,
     (_full, openP: string | undefined, stateChar: string) => {
       const isChecked = stateChar.toLowerCase() === 'x';
@@ -70,54 +135,75 @@ function transformTaskLists(html: string): string {
       return `<li class="task${doneClass}" data-task-index="${idx}">${openP ?? ''}${checkbox} `;
     },
   );
+  return restoreHtmlBlocks(transformed, blocks);
 }
 
 function wrapTables(html: string): string {
-  return html
-    .replace(/<table(\b[^>]*)>/gi, '<div class="table-wrap"><table$1>')
-    .replace(/<\/table>/gi, '</table></div>');
+  const { masked, blocks } = maskHtmlBlocks(html);
+  ANY_TAG_RE.lastIndex = 0;
+  const wrapped = masked.replace(
+    ANY_TAG_RE,
+    (full, slash: string, tagName: string, rest: string) => {
+      if (tagName.toLowerCase() !== 'table') return full;
+      if (slash) return '</table></div>';
+      return `<div class="table-wrap"><table${rest}>`;
+    },
+  );
+  return restoreHtmlBlocks(wrapped, blocks);
 }
 
-function assignHeadingIdsAndAutoDir(html: string): string {
+function assignHeadingIdsAndAutoDir(
+  html: string,
+  options: RenderNoteBodyOptions = {},
+): string {
+  const targetDir =
+    options.autoDir === false
+      ? null
+      : options.direction === 'rtl' || options.direction === 'ltr'
+        ? options.direction
+        : 'auto';
+
+  const { masked, blocks } = maskHtmlBlocks(html);
+  const usedIds = collectExplicitElementIds(masked);
   let headingIndex = 0;
 
-  // Mask <style> and <svg> blocks so headings or elements inside SVG are untouched.
-  const preservedBlocks: string[] = [];
-  let out = html.replace(/<(style|svg)\b[\s\S]*?<\/\1>/gi, (block) => {
-    const token = `@@MINDBOX_RAWBLOCK_${preservedBlocks.length}@@`;
-    preservedBlocks.push(block);
-    return token;
-  });
+  OPEN_TAG_RE.lastIndex = 0;
+  const out = masked.replace(
+    OPEN_TAG_RE,
+    (full, tag: string, attrs = '', selfClose = '') => {
+      const lowerTag = tag.toLowerCase();
+      const isTocHeading =
+        lowerTag === 'h1' || lowerTag === 'h2' || lowerTag === 'h3';
 
-  out = out.replace(
-    /<(h[1-3])(\s[^>]*)?>/gi,
-    (_match, tag: string, attrs = '') => {
+      if (!isTocHeading && !AUTO_DIR_BODY_TAGS.has(lowerTag)) {
+        return full;
+      }
+
       let nextAttrs = attrs;
-      if (!/\bid=/i.test(nextAttrs)) {
-        nextAttrs += ` id="h-${headingIndex++}"`;
+      if (isTocHeading) {
+        const existingId = getHtmlTagAttr(nextAttrs, 'id');
+        if (!existingId) {
+          while (usedIds.has(`h-${headingIndex}`)) {
+            headingIndex++;
+          }
+          const assignedId = `h-${headingIndex++}`;
+          usedIds.add(assignedId);
+          if (existingId === '') {
+            nextAttrs = nextAttrs.replace(/\s+id\s*=\s*(?:""|'')/i, '');
+          }
+          nextAttrs += ` id="${assignedId}"`;
+        }
       }
-      if (!/\bdir=/i.test(nextAttrs)) {
-        nextAttrs += ' dir="auto"';
+
+      if (targetDir && getHtmlTagAttr(nextAttrs, 'dir') === null) {
+        nextAttrs += ` dir="${targetDir}"`;
       }
-      return `<${tag.toLowerCase()}${nextAttrs}>`;
+
+      return `<${lowerTag}${nextAttrs}${selfClose}>`;
     },
   );
 
-  out = out.replace(
-    /<(p|li|blockquote|h[4-6]|th|td)(\s[^>]*)?>/gi,
-    (_match, tag: string, attrs = '') => {
-      if (/\bdir=/i.test(attrs)) return `<${tag.toLowerCase()}${attrs}>`;
-      return `<${tag.toLowerCase()}${attrs} dir="auto">`;
-    },
-  );
-
-  if (preservedBlocks.length > 0) {
-    out = out.replace(/@@MINDBOX_RAWBLOCK_(\d+)@@/g, (_m, idxStr: string) => {
-      return preservedBlocks[parseInt(idxStr, 10)] ?? '';
-    });
-  }
-
-  return out;
+  return restoreHtmlBlocks(out, blocks);
 }
 
 /**
@@ -125,6 +211,7 @@ function assignHeadingIdsAndAutoDir(html: string): string {
  */
 export function renderNoteBody(
   note: Pick<Note, 'format' | 'content'>,
+  options: RenderNoteBodyOptions = {},
 ): string {
   const source = note.content || '';
   if (!source.trim()) return '';
@@ -134,7 +221,7 @@ export function renderNoteBody(
     const withMath = renderMathInHtml(cleaned);
     const withCode = enhanceCodeBlocks(withMath);
     const withTables = wrapTables(withCode);
-    return assignHeadingIdsAndAutoDir(withTables);
+    return assignHeadingIdsAndAutoDir(withTables, options);
   }
 
   const { masked, renderedSegments } = extractMathFromMarkdown(source);
@@ -146,7 +233,7 @@ export function renderNoteBody(
   const withCode = enhanceCodeBlocks(formatted);
   const withMath = restoreMathPlaceholders(withCode, renderedSegments);
   const withTables = wrapTables(withMath);
-  return assignHeadingIdsAndAutoDir(withTables);
+  return assignHeadingIdsAndAutoDir(withTables, options);
 }
 
 /**
@@ -157,7 +244,10 @@ export function renderCommentToHtml(comment: string): string {
   if (!comment.trim()) return '';
   const { masked, renderedSegments } = extractMathFromMarkdown(comment);
   const rendered = commentMd.render(masked);
-  const withCallouts = transformCallouts(transformTaskLists(rendered));
+  const withCallouts = transformCallouts(
+    transformTaskLists(rendered),
+    ' dir="auto"',
+  );
   const withHighlights = transformInlineHighlights(withCallouts);
   const withCode = enhanceCodeBlocks(withHighlights);
   const withMath = restoreMathPlaceholders(withCode, renderedSegments);

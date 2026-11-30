@@ -1,5 +1,63 @@
 import { buildHighlightScript } from './highlight-script';
 
+export function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/<\//g, '<\\/')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+export function buildPostToAppScript(renderId?: string): string {
+  const renderIdExpr =
+    renderId !== undefined ? safeJsonForScript(renderId) : 'undefined';
+
+  return `  var RENDER_ID = ${renderIdExpr};
+  function postToApp(msg) {
+    if (RENDER_ID !== undefined && msg && typeof msg === 'object' && msg.renderId === undefined) {
+      msg.renderId = RENDER_ID;
+    }
+    var payload = JSON.stringify(msg);
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(payload);
+    } else if (window.parent && window.parent !== window) {
+      window.parent.postMessage(payload, '*');
+    }
+  }`;
+}
+
+export function buildCollectHeadingsScript(selector: string): string {
+  return `  function collectHeadings(outEntries) {
+    var usedIds = new Set();
+    var allWithId = document.querySelectorAll('[id]');
+    for (var j = 0; j < allWithId.length; j++) {
+      if (allWithId[j].id) usedIds.add(allWithId[j].id);
+    }
+    var nodes = document.querySelectorAll(${safeJsonForScript(selector)});
+    var list = [];
+    var nextFallback = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.closest && el.closest('svg, style, template, noscript')) continue;
+      var text = (el.textContent || '').trim();
+      if (!text) continue;
+      if (!el.id) {
+        while (usedIds.has('h-' + nextFallback)) {
+          nextFallback++;
+        }
+        el.id = 'h-' + nextFallback;
+        usedIds.add(el.id);
+        nextFallback++;
+      }
+      var level = parseInt(el.tagName.substring(1), 10);
+      list.push({ id: el.id, level: level, text: text });
+      if (outEntries) {
+        outEntries.push({ id: el.id, el: el, top: 0 });
+      }
+    }
+    return list;
+  }`;
+}
+
 /**
  * Generates the app-owned JavaScript executed inside the Reader WebView.
  * Note: User HTML is sanitized before injection; this is the only script allowed.
@@ -7,34 +65,41 @@ import { buildHighlightScript } from './highlight-script';
 export function buildReaderScript(
   initialScrollRatio = 0,
   initialHighlightsJson = '[]',
+  renderId?: string,
 ): string {
   const safeRatio = Number.isFinite(initialScrollRatio)
     ? Math.max(0, Math.min(1, initialScrollRatio))
     : 0;
 
   return `(function () {
-  function postToApp(msg) {
-    var payload = JSON.stringify(msg);
-    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(payload);
-    } else if (window.parent && window.parent !== window) {
-      window.parent.postMessage(payload, '*');
+${buildPostToAppScript(renderId)}
+
+${buildCollectHeadingsScript('main h1:not(.note-title), main h2, main h3')}
+
+  var cachedHeadings = [];
+
+  function measureCachedHeadings() {
+    var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+    for (var i = 0; i < cachedHeadings.length; i++) {
+      cachedHeadings[i].top = cachedHeadings[i].el.getBoundingClientRect().top + scrollTop;
     }
   }
 
-  function collectHeadings() {
-    var nodes = document.querySelectorAll('main h1:not(.note-title), main h2, main h3');
-    var list = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      if (!el.id) el.id = 'h-' + i;
-      var level = parseInt(el.tagName.substring(1), 10);
-      var text = (el.textContent || '').trim();
-      if (text) {
-        list.push({ id: el.id, level: level, text: text });
-      }
-    }
+  function refreshHeadingCache() {
+    var entries = [];
+    var list = collectHeadings(entries);
+    cachedHeadings = entries;
+    measureCachedHeadings();
     return list;
+  }
+
+  var geometryRaf = 0;
+  function scheduleGeometryRefresh() {
+    if (geometryRaf) return;
+    geometryRaf = window.requestAnimationFrame(function () {
+      geometryRaf = 0;
+      measureCachedHeadings();
+    });
   }
 
   function restoreScroll(ratio) {
@@ -48,42 +113,69 @@ export function buildReaderScript(
   var lastSentProgress = -1;
   var lastProgressTime = 0;
   var lastSentHeadingId = '__init__';
+  var lastHeadingTime = 0;
+  var trailingScrollTimer = null;
+
+  function computeActiveHeadingId(scrollTop) {
+    var activeId = null;
+    for (var i = 0; i < cachedHeadings.length; i++) {
+      if (cachedHeadings[i].top - scrollTop <= 120) {
+        activeId = cachedHeadings[i].id;
+      } else {
+        break;
+      }
+    }
+    if (!activeId && cachedHeadings.length > 0) {
+      activeId = cachedHeadings[0].id;
+    }
+    return activeId;
+  }
 
   function updateScrollState(force) {
     var now = Date.now();
     var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
     var maxScroll = document.documentElement.scrollHeight - window.innerHeight;
     var progress = maxScroll > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
+
     if (
       force ||
-      now - lastProgressTime >= 120 ||
-      Math.abs(progress - lastSentProgress) >= 0.02 ||
-      progress === 0 ||
-      progress === 1
+      ((now - lastProgressTime >= 120 ||
+        Math.abs(progress - lastSentProgress) >= 0.02 ||
+        progress === 0 ||
+        progress === 1) &&
+        Math.abs(progress - lastSentProgress) >= 0.005)
     ) {
-      if (force || Math.abs(progress - lastSentProgress) >= 0.005) {
-        lastSentProgress = progress;
-        lastProgressTime = now;
-        postToApp({ type: 'SCROLL_PROGRESS', progress: progress });
-      }
+      lastSentProgress = progress;
+      lastProgressTime = now;
+      postToApp({ type: 'SCROLL_PROGRESS', progress: progress });
     }
 
-    var headings = document.querySelectorAll('main h1:not(.note-title), main h2, main h3');
-    var activeId = null;
-    for (var i = 0; i < headings.length; i++) {
-      var rect = headings[i].getBoundingClientRect();
-      if (rect.top <= 120) {
-        activeId = headings[i].id;
-      } else {
-        break;
-      }
-    }
-    if (!activeId && headings.length > 0) {
-      activeId = headings[0].id;
-    }
-    if (force || activeId !== lastSentHeadingId) {
+    var activeId = computeActiveHeadingId(scrollTop);
+    if (activeId !== lastSentHeadingId && (force || now - lastHeadingTime >= 120)) {
       lastSentHeadingId = activeId;
+      lastHeadingTime = now;
       postToApp({ type: 'ACTIVE_HEADING', headingId: activeId });
+    }
+
+    if (!force) {
+      if (trailingScrollTimer) clearTimeout(trailingScrollTimer);
+      trailingScrollTimer = setTimeout(function () {
+        trailingScrollTimer = null;
+        var st = window.scrollY || document.documentElement.scrollTop || 0;
+        var mx = document.documentElement.scrollHeight - window.innerHeight;
+        var p = mx > 0 ? Math.max(0, Math.min(1, st / mx)) : 0;
+        if (Math.abs(p - lastSentProgress) >= 0.002) {
+          lastSentProgress = p;
+          lastProgressTime = Date.now();
+          postToApp({ type: 'SCROLL_PROGRESS', progress: p });
+        }
+        var trailingId = computeActiveHeadingId(st);
+        if (trailingId !== lastSentHeadingId) {
+          lastSentHeadingId = trailingId;
+          lastHeadingTime = Date.now();
+          postToApp({ type: 'ACTIVE_HEADING', headingId: trailingId });
+        }
+      }, 140);
     }
   }
 
@@ -98,6 +190,9 @@ export function buildReaderScript(
     }
   }, { passive: true });
 
+  window.addEventListener('load', scheduleGeometryRefresh);
+  window.addEventListener('resize', scheduleGeometryRefresh);
+
   document.addEventListener('click', function (e) {
     var copyBtn = e.target && e.target.closest ? e.target.closest('[data-copy-code]') : null;
     if (copyBtn) {
@@ -107,9 +202,18 @@ export function buildReaderScript(
         e.preventDefault();
         var codeText = codeEl.textContent || '';
         postToApp({ type: 'COPY_CODE', code: codeText });
-        var oldLabel = copyBtn.textContent;
-        copyBtn.textContent = 'Copied!';
-        setTimeout(function () { copyBtn.textContent = oldLabel; }, 1400);
+        var origLabel = copyBtn.getAttribute('data-copy-label') || copyBtn.textContent || 'Copy';
+        if (!copyBtn.getAttribute('data-copy-label')) {
+          copyBtn.setAttribute('data-copy-label', origLabel);
+        }
+        if (copyBtn._copyTimer) clearTimeout(copyBtn._copyTimer);
+        copyBtn.textContent = 'Copying…';
+        copyBtn.classList.add('is-copying');
+        copyBtn._copyTimer = setTimeout(function () {
+          copyBtn.textContent = origLabel;
+          copyBtn.classList.remove('is-copying');
+          copyBtn._copyTimer = null;
+        }, 900);
       }
       return;
     }
@@ -165,6 +269,7 @@ export function buildReaderScript(
         blocks[i].setAttribute('dir', dir);
       }
     }
+    scheduleGeometryRefresh();
   }
 
   ${buildHighlightScript(initialHighlightsJson)}
@@ -173,6 +278,9 @@ export function buildReaderScript(
     if (!msg || !msg.type) return;
     switch (msg.type) {
       case 'SET_THEME':
+        if (msg.mode) {
+          document.documentElement.style.colorScheme = (msg.mode === 'light' || msg.mode === 'sepia') ? 'light' : 'dark';
+        }
         if (msg.cssVars) {
           var keys = Object.keys(msg.cssVars);
           for (var i = 0; i < keys.length; i++) {
@@ -182,12 +290,14 @@ export function buildReaderScript(
         break;
       case 'SET_FONT_SIZE':
         document.documentElement.style.setProperty('--font-scale', String((msg.percent || 100) / 100));
+        scheduleGeometryRefresh();
         break;
       case 'SET_DIRECTION':
         applyDirection(msg.direction || 'auto');
         break;
       case 'SET_HIGHLIGHTS':
         applyHighlights(msg.highlights || []);
+        scheduleGeometryRefresh();
         break;
       case 'SCROLL_TO_HEADING':
         var heading = document.getElementById(msg.headingId);
@@ -223,12 +333,25 @@ export function buildReaderScript(
     }
   }
 
+  var initialized = false;
   function onInit() {
+    if (initialized) return;
+    initialized = true;
     enableInteractiveTasks();
     applyHighlights(currentHighlights);
-    postToApp({ type: 'TOC', headings: collectHeadings() });
+    var tocHeadings = refreshHeadingCache();
+    postToApp({ type: 'TOC', headings: tocHeadings });
     restoreScroll(${safeRatio});
     updateScrollState(true);
+    if (typeof ResizeObserver === 'function') {
+      var target = document.getElementById('note-body') || document.querySelector('main') || document.body;
+      if (target) {
+        var ro = new ResizeObserver(function () {
+          scheduleGeometryRefresh();
+        });
+        ro.observe(target);
+      }
+    }
     postToApp({ type: 'READY' });
   }
 

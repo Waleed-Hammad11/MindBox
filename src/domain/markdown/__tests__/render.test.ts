@@ -1,4 +1,5 @@
 import { renderNoteBody } from '../render-markdown';
+import { enhanceCodeBlocks } from '../highlight-code';
 import {
   prepareRenderedNoteHtml,
   renderInteractiveHtmlDocument,
@@ -91,5 +92,76 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(interactive).not.toContain('https://evil.cdn/lib.js');
     expect(interactive).toContain("connect-src 'none'");
     expect(interactive).toContain('function toggleTab(){return 1;}');
+  });
+
+  it('protects <style>, <svg>, <pre>, <code>, and attributes from table wrapping and ==highlight== leaks', () => {
+    const htmlNote = `
+      <style>.x::before { content: "<table>==css==</table>"; }</style>
+      <svg><text><table>==svg==</table></text></svg>
+      <div title="<table>">Attr safe</div>
+      <table class="data" title="a>b"><tr><th>H</th></tr></table>
+    `;
+    const renderedHtml = renderNoteBody({ format: 'html', content: htmlNote });
+    expect(renderedHtml).toContain('content: "<table>==css==</table>"');
+    expect(renderedHtml).toContain('<svg><text><table>==svg==</table></text></svg>');
+    expect(renderedHtml).toContain('<div title="&lt;table&gt;">Attr safe</div>');
+    expect(renderedHtml).not.toContain('<div class="table-wrap"><table"');
+    expect(renderedHtml).toContain('<div class="table-wrap"><table class="data" title="a&gt;b">');
+
+    const md = [
+      '==hello **world**== and [link](https://example.com/?q===1==)',
+      '',
+      '`==code==`',
+      '',
+      '```html',
+      '<table><tr><td>==fence==</td></tr></table>',
+      '```',
+    ].join('\n');
+    const renderedMd = renderNoteBody({ format: 'markdown', content: md });
+    expect(renderedMd).toContain('<mark class="md-hl" data-color="yellow">hello <strong>world</strong></mark>');
+    expect(renderedMd).toContain('href="https://example.com/?q===1=="');
+    expect(renderedMd).toContain('<code>==code==</code>');
+    expect(renderedMd).not.toContain('<mark class="md-hl" data-color="yellow">1</mark>');
+    expect(renderedMd).not.toContain('<mark class="md-hl" data-color="yellow">code</mark>');
+  });
+
+  it('supports explicit autoDir/direction options and avoids data-id and h-0 ID collisions', () => {
+    const md = '# First\n\n> [!note]\n> Callout text';
+    const noAutoDir = renderNoteBody({ format: 'markdown', content: md }, { autoDir: false });
+    expect(noAutoDir).toContain('<h1 id="h-0">First</h1>');
+    expect(noAutoDir).toContain('<p>Callout text</p>');
+    expect(noAutoDir).not.toContain('dir="auto"');
+
+    const rtlBody = renderNoteBody({ format: 'markdown', content: md }, { direction: 'rtl' });
+    expect(rtlBody).toContain('<h1 id="h-0" dir="rtl">First</h1>');
+    expect(rtlBody).toContain('<p dir="rtl">Callout text</p>');
+
+    const htmlWithCollision = '<p id="h-0">Existing</p><h1 title="id=h-0">Heading</h1>';
+    const rendered = renderNoteBody({ format: 'html', content: htmlWithCollision });
+    expect(rendered).toContain('<h1 title="id=h-0" id="h-1" dir="auto">Heading</h1>');
+  });
+
+  it('guards enhanceCodeBlocks against token span explosion on huge code blocks while keeping Copy header', () => {
+    const hugeCode = 'const x = 123;\n'.repeat(2500); // > 25,000 chars
+    const normalCode = 'const ok = 42;';
+    const input = `<pre><code class="language-ts">${hugeCode}</code></pre><pre><code class="language-ts">${normalCode}</code></pre>`;
+    const out = enhanceCodeBlocks(input);
+
+    expect(out).toContain('class="code-copy-btn"');
+    const blocks = out.split('<div class="code-block">').slice(1);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).not.toContain('class="tok-');
+    expect(blocks[0]).toContain('const x = 123;');
+    expect(blocks[1]).toContain('class="tok-keyword">const<');
+    expect(blocks[1]).toContain('class="tok-number">42<');
+
+    // Cumulative > 100,000 chars budget check across multiple 20k blocks
+    const medium = 'let v = 99;\n'.repeat(1700); // ~20,400 chars
+    const manyInput = Array.from({ length: 6 }, () => `<pre><code class="language-js">${medium}</code></pre>`).join('');
+    const manyOut = enhanceCodeBlocks(manyInput);
+    const manyBlocks = manyOut.split('<div class="code-block">').slice(1);
+    expect(manyBlocks).toHaveLength(6);
+    expect(manyBlocks[0]).toContain('class="tok-keyword">let<');
+    expect(manyBlocks[5]).not.toContain('class="tok-');
   });
 });

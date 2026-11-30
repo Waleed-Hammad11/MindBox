@@ -6,11 +6,16 @@ import { MindBoxDB } from './db-interface';
  * Returns true if sample data was inserted, false if data already existed.
  */
 export async function loadSampleData(db: MindBoxDB): Promise<boolean> {
-  const [existingFolders, existingNotes] = await Promise.all([
+  const [existingFolders, existingNotes, existingFiles] = await Promise.all([
     db.getFolders(null),
     db.getNotes(null),
+    db.getFiles(null),
   ]);
-  if (existingFolders.length > 0 || existingNotes.length > 0) {
+  if (
+    existingFolders.length > 0 ||
+    existingNotes.length > 0 ||
+    existingFiles.length > 0
+  ) {
     return false;
   }
 
@@ -22,9 +27,11 @@ export async function loadSampleData(db: MindBoxDB): Promise<boolean> {
 
   const dsFolder = await db.createFolder('Data Structures', uniFolder.id);
 
-  await db.createNote('Linked Lists', 'markdown', dsFolder.id).then(async (note) => {
-    await db.updateNote(note.id, {
-      content: `# Linked Lists
+  await db.createNote(
+    'Linked Lists',
+    'markdown',
+    dsFolder.id,
+    `# Linked Lists
 
 ## What is a Linked List?
 
@@ -106,12 +113,13 @@ class LinkedList<T> {
 2. Prefer arrays when you need **random access**
 3. Consider doubly linked lists for **bidirectional traversal**
 `,
-    });
-  });
+  );
 
-  await db.createNote('مقدمة في هياكل البيانات', 'markdown', dsFolder.id).then(async (note) => {
-    await db.updateNote(note.id, {
-      content: `# مقدمة في هياكل البيانات
+  await db.createNote(
+    'مقدمة في هياكل البيانات',
+    'markdown',
+    dsFolder.id,
+    `# مقدمة في هياكل البيانات
 
 ## ما هي هياكل البيانات؟
 
@@ -157,16 +165,17 @@ class LinkedList<T> {
 - إدارة أفضل للذاكرة
 - أساس لفهم قواعد البيانات وأنظمة التشغيل
 `,
-    });
-  });
+  );
 
   // ── Nested: Web Development ─────────────────────────────
 
   const webFolder = await db.createFolder('Web Development', uniFolder.id);
 
-  await db.createNote('HTML Basics', 'html', webFolder.id).then(async (note) => {
-    await db.updateNote(note.id, {
-      content: `<h1>HTML Basics</h1>
+  await db.createNote(
+    'HTML Basics',
+    'html',
+    webFolder.id,
+    `<h1>HTML Basics</h1>
 
 <h2>What is HTML?</h2>
 <p><strong>HTML</strong> (HyperText Markup Language) is the standard markup language for creating web pages. It describes the <em>structure</em> of a web page using a series of elements.</p>
@@ -218,12 +227,13 @@ class LinkedList<T> {
   <li>Easier to <strong>maintain</strong> and understand</li>
 </ol>
 `,
-    });
-  });
+  );
 
-  await db.createNote('CSS Tables & Callouts', 'markdown', webFolder.id).then(async (note) => {
-    await db.updateNote(note.id, {
-      content: `# CSS Tables & Callouts
+  await db.createNote(
+    'CSS Tables & Callouts',
+    'markdown',
+    webFolder.id,
+    `# CSS Tables & Callouts
 
 ## CSS Selectors Reference
 
@@ -287,16 +297,17 @@ class LinkedList<T> {
 > [!gold]
 > **Mobile first!** Always write your base CSS for mobile, then use \`min-width\` media queries to add styles for larger screens. This results in less CSS and better performance on mobile devices.
 `,
-    });
-  });
+  );
 
   // ── Top-level: Personal ─────────────────────────────────
 
   const personalFolder = await db.createFolder('Personal', null);
 
-  await db.createNote('Daily Journal / يوميات', 'markdown', personalFolder.id).then(async (note) => {
-    await db.updateNote(note.id, {
-      content: `# Daily Journal / يوميات
+  await db.createNote(
+    'Daily Journal / يوميات',
+    'markdown',
+    personalFolder.id,
+    `# Daily Journal / يوميات
 
 ## November 28, 2026
 
@@ -333,12 +344,13 @@ I need to remember these important concepts:
 
 > "الطريقة الوحيدة لتعلم لغة برمجة جديدة هي بكتابة البرامج بها."
 `,
-    });
-  });
+  );
 
-  await db.createNote('Study Plan', 'markdown', personalFolder.id).then(async (note) => {
-    await db.updateNote(note.id, {
-      content: `# Study Plan — Fall 2026
+  await db.createNote(
+    'Study Plan',
+    'markdown',
+    personalFolder.id,
+    `# Study Plan — Fall 2026
 
 ## Overview
 
@@ -434,8 +446,7 @@ This document outlines my study plan for the fall semester, covering all major c
 4. Contribute to an open-source project
 5. Attend at least 2 tech meetups
 `,
-    });
-  });
+  );
 
   return true;
 }

@@ -10,9 +10,12 @@ function buildModuleKotlin(pkg) {
   return `package ${pkg}
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -24,7 +27,11 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.File
 import java.io.FileOutputStream
+import java.util.ArrayDeque
 import java.util.UUID
+import java.util.WeakHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class MindBoxShareItem(
   val uri: String?,
@@ -64,30 +71,44 @@ data class MindBoxShareBatch(
   }
 }
 
+private data class CapturedShareRequest(
+  val action: String,
+  val intentType: String?,
+  val subject: String?,
+  val viewUri: Uri?,
+  val streamUris: List<Uri>,
+  val extraText: String?
+)
+
 class MindBoxShareIntentModule(
   private val reactCtx: ReactApplicationContext
 ) : ReactContextBaseJavaModule(reactCtx) {
 
   init {
-    activeContext = reactCtx
+    synchronized(lock) {
+      activeContext = reactCtx
+    }
+    shareExecutor.execute {
+      cleanupStaleShareCache(reactCtx.applicationContext)
+    }
   }
 
   override fun getName(): String = "MindBoxShareIntent"
 
   override fun invalidate() {
     super.invalidate()
-    if (activeContext === reactCtx) {
-      activeContext = null
+    synchronized(lock) {
+      if (activeContext === reactCtx) {
+        activeContext = null
+        listenerCount = 0
+      }
     }
-    listenerCount = 0
   }
 
   @ReactMethod
   fun consumePendingShare(promise: Promise) {
     val batch = synchronized(lock) {
-      val current = pendingBatch
-      pendingBatch = null
-      current
+      if (pendingBatches.isEmpty()) null else pendingBatches.removeFirst()
     }
     promise.resolve(batch?.toWritableMap())
   }
@@ -95,24 +116,60 @@ class MindBoxShareIntentModule(
   @ReactMethod
   fun addListener(eventName: String) {
     if (eventName == EVENT_NAME) {
-      listenerCount++
+      synchronized(lock) {
+        listenerCount++
+      }
     }
   }
 
   @ReactMethod
   fun removeListeners(count: Int) {
-    listenerCount = (listenerCount - count).coerceAtLeast(0)
+    synchronized(lock) {
+      listenerCount = (listenerCount - count).coerceAtLeast(0)
+    }
   }
 
   companion object {
     private const val EVENT_NAME = "MindBoxShareReceived"
     private const val EXTRA_HANDLED = "com.mindbox.app.SHARE_HANDLED"
-    private const val MAX_BYTES = 100L * 1024L * 1024L
+    private const val MAX_TEXT_BYTES = 10L * 1024L * 1024L
+    private const val MAX_ATTACHMENT_BYTES = 100L * 1024L * 1024L
+    private const val MAX_BATCH_BYTES = 150L * 1024L * 1024L
+    private const val MAX_PENDING_BATCHES = 16
+    private const val STALE_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+    private val TEXT_MIME_TYPES = setOf(
+      "text/html",
+      "application/xhtml+xml",
+      "text/markdown",
+      "text/x-markdown",
+      "text/plain"
+    )
+    private val TEXT_EXTENSIONS = setOf(
+      ".md",
+      ".markdown",
+      ".mdown",
+      ".mkd",
+      ".txt",
+      ".html",
+      ".htm",
+      ".xhtml"
+    )
+    private val KNOWN_ATTACHMENT_EXTENSIONS = setOf(
+      ".pdf",
+      ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
+      ".doc", ".docx", ".odt", ".rtf",
+      ".ppt", ".pptx", ".odp", ".pps", ".ppsx",
+      ".xls", ".xlsx", ".ods", ".csv", ".tsv",
+      ".json", ".xml", ".yaml", ".yml", ".sql", ".log", ".ini", ".env",
+      ".zip"
+    )
 
     private val lock = Any()
-
-    @Volatile
-    private var pendingBatch: MindBoxShareBatch? = null
+    private val pendingBatches = ArrayDeque<MindBoxShareBatch>()
+    private val inFlightIntents = WeakHashMap<Intent, Boolean>()
+    private val shareExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var activeContext: ReactApplicationContext? = null
@@ -131,73 +188,201 @@ class MindBoxShareIntentModule(
         action != Intent.ACTION_VIEW
       ) return
 
-      val extracted = extractShareBatch(activity, intent, action)
-      if (extracted.isEmpty()) return
-
-      intent.putExtra(EXTRA_HANDLED, true)
+      val captured = captureShareRequest(intent, action) ?: return
       if (action == Intent.ACTION_VIEW) {
+        // Clear data immediately on the UI thread before React Native Linking inspects it.
         intent.data = null
       }
 
-      val batch = MindBoxShareBatch(extracted)
-      val ctx = activeContext
-      if (ctx != null && listenerCount > 0 && (ctx.hasActiveReactInstance() || ctx.isBridgeless)) {
-        try {
-          ctx
-            .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-            .emit(EVENT_NAME, batch.toWritableMap())
-          return
-        } catch (_: Throwable) {
-          // Fall back to pending buffer if JS bridge is not ready yet.
-        }
+      synchronized(lock) {
+        if (inFlightIntents.containsKey(intent)) return
+        inFlightIntents[intent] = true
       }
 
-      synchronized(lock) {
-        pendingBatch = batch
+      val appContext = activity.applicationContext
+      shareExecutor.execute {
+        var handled = false
+        try {
+          cleanupStaleShareCache(appContext)
+          val extracted = extractShareBatch(appContext, captured)
+          if (extracted.isNotEmpty()) {
+            val batch = MindBoxShareBatch(extracted)
+            handled = emitOrEnqueueBatch(batch)
+            if (!handled) {
+              deleteBatchCacheFiles(batch)
+            }
+          }
+        } catch (_: Throwable) {
+          // Never crash background share worker
+        } finally {
+          mainHandler.post {
+            try {
+              if (handled) {
+                intent.putExtra(EXTRA_HANDLED, true)
+              }
+            } catch (_: Throwable) {
+              // Ignore intent mutation failure if activity is already torn down
+            } finally {
+              synchronized(lock) {
+                inFlightIntents.remove(intent)
+              }
+            }
+          }
+        }
       }
     }
 
-    private fun extractShareBatch(
-      activity: Activity,
-      intent: Intent,
-      action: String
-    ): List<MindBoxShareItem> {
+    private fun captureShareRequest(intent: Intent, action: String): CapturedShareRequest? {
+      val intentType = intent.type
       val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
 
       if (action == Intent.ACTION_VIEW) {
-        val uri = intent.data ?: return emptyList()
+        val uri = intent.data ?: return null
         val scheme = uri.scheme?.lowercase()
         if (scheme != "content" && scheme != "file") {
-          return emptyList()
+          return null
         }
-        return listOf(copyUriToCache(activity, uri, intent.type, subject))
+        return CapturedShareRequest(
+          action = action,
+          intentType = intentType,
+          subject = subject,
+          viewUri = uri,
+          streamUris = emptyList(),
+          extraText = null
+        )
       }
 
       if (action == Intent.ACTION_SEND) {
         val streamUri = getStreamUri(intent)
         if (streamUri != null) {
-          return listOf(copyUriToCache(activity, streamUri, intent.type, subject))
+          return CapturedShareRequest(
+            action = action,
+            intentType = intentType,
+            subject = subject,
+            viewUri = null,
+            streamUris = listOf(streamUri),
+            extraText = null
+          )
         }
         val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (!extraText.isNullOrBlank()) {
+          return CapturedShareRequest(
+            action = action,
+            intentType = intentType,
+            subject = subject,
+            viewUri = null,
+            streamUris = emptyList(),
+            extraText = extraText
+          )
+        }
+        return null
+      }
+
+      if (action == Intent.ACTION_SEND_MULTIPLE) {
+        val uris = getStreamUriList(intent)
+        if (uris.isEmpty()) return null
+        return CapturedShareRequest(
+          action = action,
+          intentType = intentType,
+          subject = subject,
+          viewUri = null,
+          streamUris = uris,
+          extraText = null
+        )
+      }
+
+      return null
+    }
+
+    private fun emitOrEnqueueBatch(batch: MindBoxShareBatch): Boolean {
+      val (ctx, hasListeners) = synchronized(lock) {
+        Pair(activeContext, listenerCount > 0)
+      }
+      if (ctx != null && hasListeners && (ctx.hasActiveReactInstance() || ctx.isBridgeless)) {
+        try {
+          ctx.emitDeviceEvent(EVENT_NAME, batch.toWritableMap())
+          return true
+        } catch (_: Throwable) {
+          try {
+            ctx
+              .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+              .emit(EVENT_NAME, batch.toWritableMap())
+            return true
+          } catch (_: Throwable) {
+            // Fall back to pending queue if JS bridge is not ready yet.
+          }
+        }
+      }
+
+      return synchronized(lock) {
+        if (pendingBatches.size >= MAX_PENDING_BATCHES) {
+          false
+        } else {
+          pendingBatches.addLast(batch)
+          true
+        }
+      }
+    }
+
+    private fun extractShareBatch(
+      context: Context,
+      req: CapturedShareRequest
+    ): List<MindBoxShareItem> {
+      if (req.action == Intent.ACTION_VIEW) {
+        val uri = req.viewUri ?: return emptyList()
+        return listOf(copyUriToCache(context, uri, req.intentType, req.subject, MAX_BATCH_BYTES))
+      }
+
+      if (req.action == Intent.ACTION_SEND) {
+        val streamUri = req.streamUris.firstOrNull()
+        if (streamUri != null) {
+          return listOf(
+            copyUriToCache(context, streamUri, req.intentType, req.subject, MAX_BATCH_BYTES)
+          )
+        }
+        val extraText = req.extraText
+        if (!extraText.isNullOrBlank()) {
+          val utf8Bytes = extraText.toByteArray(Charsets.UTF_8).size.toLong()
+          if (utf8Bytes > MAX_TEXT_BYTES) {
+            return listOf(
+              MindBoxShareItem(
+                uri = null,
+                cacheUri = null,
+                fileName = null,
+                mimeType = req.intentType ?: "text/plain",
+                content = null,
+                subject = req.subject,
+                sizeBytes = utf8Bytes,
+                error = "File is too large to import (maximum 10 MB)."
+              )
+            )
+          }
           return listOf(
             MindBoxShareItem(
               uri = null,
               cacheUri = null,
               fileName = null,
-              mimeType = intent.type ?: "text/plain",
+              mimeType = req.intentType ?: "text/plain",
               content = extraText,
-              subject = subject,
-              sizeBytes = extraText.toByteArray(Charsets.UTF_8).size.toLong()
+              subject = req.subject,
+              sizeBytes = utf8Bytes
             )
           )
         }
         return emptyList()
       }
 
-      if (action == Intent.ACTION_SEND_MULTIPLE) {
-        val uris = getStreamUriList(intent)
-        return uris.map { u -> copyUriToCache(activity, u, null, subject) }
+      if (req.action == Intent.ACTION_SEND_MULTIPLE) {
+        var remainingBatchBytes = MAX_BATCH_BYTES
+        val out = ArrayList<MindBoxShareItem>(req.streamUris.size)
+        for (u in req.streamUris) {
+          val item = copyUriToCache(context, u, req.intentType, req.subject, remainingBatchBytes)
+          if (item.cacheUri != null && item.sizeBytes != null) {
+            remainingBatchBytes = (remainingBatchBytes - item.sizeBytes).coerceAtLeast(0L)
+          }
+          out.add(item)
+        }
+        return out
       }
 
       return emptyList()
@@ -241,17 +426,52 @@ class MindBoxShareIntentModule(
       return out
     }
 
+    private fun isTextShareItem(fileName: String?, mimeType: String?): Boolean {
+      val cleanName = (fileName ?: "").substringBefore('?').substringBefore('#').trim()
+      val base = cleanName.substringAfterLast('/', cleanName.substringAfterLast('\\\\'))
+      val dotIdx = base.lastIndexOf('.')
+      val ext = if (dotIdx > 0) base.substring(dotIdx).lowercase() else ""
+      if (TEXT_EXTENSIONS.contains(ext)) return true
+      if (KNOWN_ATTACHMENT_EXTENSIONS.contains(ext) || KNOWN_ATTACHMENT_EXTENSIONS.contains(base.lowercase())) {
+        return false
+      }
+      val normalizedMime = (mimeType ?: "").lowercase().substringBefore(';').trim()
+      return TEXT_MIME_TYPES.contains(normalizedMime)
+    }
+
     private fun copyUriToCache(
-      activity: Activity,
+      context: Context,
       uri: Uri,
       intentMime: String?,
-      subject: String?
+      subject: String?,
+      remainingBatchBytes: Long
     ): MindBoxShareItem {
-      val resolver = activity.contentResolver
-      val displayName = queryDisplayName(activity, uri) ?: uri.lastPathSegment ?: "shared_file"
-      val resolvedMime = resolver.getType(uri) ?: intentMime
+      val resolver = context.contentResolver
+      val displayName = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "shared_file"
+      val resolvedMime = try {
+        resolver.getType(uri)
+      } catch (_: Throwable) {
+        null
+      } ?: intentMime
 
-      val shareDir = File(activity.cacheDir, "mindbox-share")
+      if (remainingBatchBytes <= 0L) {
+        return MindBoxShareItem(
+          uri = uri.toString(),
+          cacheUri = null,
+          fileName = displayName,
+          mimeType = resolvedMime,
+          content = null,
+          subject = subject,
+          sizeBytes = null,
+          error = "Shared batch exceeds maximum total size (150 MB)."
+        )
+      }
+
+      val isText = isTextShareItem(displayName, resolvedMime)
+      val itemMaxBytes = if (isText) MAX_TEXT_BYTES else MAX_ATTACHMENT_BYTES
+      val itemMaxLabel = if (isText) "10 MB" else "100 MB"
+
+      val shareDir = File(context.cacheDir, "mindbox-share")
       if (!shareDir.exists()) shareDir.mkdirs()
 
       val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(90)
@@ -271,6 +491,7 @@ class MindBoxShareIntentModule(
           )
 
         var total = 0L
+        var capError: String? = null
         input.use { src ->
           FileOutputStream(outFile).use { dst ->
             val buf = ByteArray(32 * 1024)
@@ -278,22 +499,31 @@ class MindBoxShareIntentModule(
               val read = src.read(buf)
               if (read == -1) break
               total += read
-              if (total > MAX_BYTES) {
-                outFile.delete()
-                return MindBoxShareItem(
-                  uri = uri.toString(),
-                  cacheUri = null,
-                  fileName = displayName,
-                  mimeType = resolvedMime,
-                  content = null,
-                  subject = subject,
-                  sizeBytes = total,
-                  error = "File is too large to import (maximum 100 MB)."
-                )
+              if (total > itemMaxBytes) {
+                capError = "File is too large to import (maximum \$itemMaxLabel)."
+                break
+              }
+              if (total > remainingBatchBytes) {
+                capError = "Shared batch exceeds maximum total size (150 MB)."
+                break
               }
               dst.write(buf, 0, read)
             }
           }
+        }
+
+        if (capError != null) {
+          outFile.delete()
+          return MindBoxShareItem(
+            uri = uri.toString(),
+            cacheUri = null,
+            fileName = displayName,
+            mimeType = resolvedMime,
+            content = null,
+            subject = subject,
+            sizeBytes = total,
+            error = capError
+          )
         }
 
         MindBoxShareItem(
@@ -320,12 +550,47 @@ class MindBoxShareIntentModule(
       }
     }
 
-    private fun queryDisplayName(activity: Activity, uri: Uri): String? {
+    private fun deleteBatchCacheFiles(batch: MindBoxShareBatch) {
+      for (item in batch.items) {
+        val uriStr = item.cacheUri ?: continue
+        try {
+          val path = Uri.parse(uriStr).path ?: continue
+          val file = File(path)
+          if (file.exists()) {
+            file.delete()
+          }
+        } catch (_: Throwable) {
+        }
+      }
+    }
+
+    private fun cleanupStaleShareCache(context: Context) {
+      try {
+        val shareDir = File(context.cacheDir, "mindbox-share")
+        if (!shareDir.exists() || !shareDir.isDirectory) return
+        val cutoff = System.currentTimeMillis() - STALE_CACHE_MAX_AGE_MS
+        val activePaths = synchronized(lock) {
+          pendingBatches
+            .flatMap { it.items }
+            .mapNotNull { it.cacheUri?.let { uriStr -> Uri.parse(uriStr).path } }
+            .toSet()
+        }
+        val files = shareDir.listFiles() ?: return
+        for (f in files) {
+          if (f.isFile && f.lastModified() < cutoff && !activePaths.contains(f.absolutePath)) {
+            f.delete()
+          }
+        }
+      } catch (_: Throwable) {
+      }
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? {
       if (uri.scheme?.lowercase() != "content") {
         return uri.lastPathSegment
       }
       return try {
-        activity.contentResolver.query(
+        context.contentResolver.query(
           uri,
           arrayOf(OpenableColumns.DISPLAY_NAME),
           null,

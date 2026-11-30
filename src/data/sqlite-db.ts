@@ -53,10 +53,6 @@ interface FileRow {
   updated_at: number;
 }
 
-interface CountRow {
-  count: number;
-}
-
 interface IdRow {
   id: string;
 }
@@ -113,6 +109,11 @@ function rowToFolderFile(row: FileRow): FolderFile {
   };
 }
 
+function escapeLikePattern(query: string): string {
+  const escaped = query.replace(/[\\%_]/g, '\\$&');
+  return `%${escaped}%`;
+}
+
 // ── SQLiteDB implementation ────────────────────────────────
 
 export class SQLiteDB implements MindBoxDB {
@@ -128,6 +129,7 @@ export class SQLiteDB implements MindBoxDB {
   async initialize(): Promise<void> {
     this.db = await openDatabaseAsync('mindbox.db');
 
+    await this.db.execAsync('PRAGMA journal_mode = WAL;');
     await this.db.execAsync('PRAGMA foreign_keys = ON;');
 
     await this.db.execAsync(`
@@ -187,9 +189,12 @@ export class SQLiteDB implements MindBoxDB {
       );
     `);
 
-    await this.db.execAsync(
-      'CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id);',
-    );
+    await this.db.execAsync(`
+      CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
+      CREATE INDEX IF NOT EXISTS idx_notes_folder_id ON notes(folder_id);
+      CREATE INDEX IF NOT EXISTS idx_highlights_note_id ON highlights(note_id);
+      CREATE INDEX IF NOT EXISTS idx_files_folder_id ON files(folder_id);
+    `);
   }
 
   // ── Folders ──────────────────────────────────────────────
@@ -334,22 +339,21 @@ export class SQLiteDB implements MindBoxDB {
     id: string,
   ): Promise<{ folders: number; notes: number; files: number }> {
     const db = this.getDb();
-    const folderCount = await db.getFirstAsync<CountRow>(
-      'SELECT COUNT(*) AS count FROM folders WHERE parent_id = ?',
-      [id],
-    );
-    const noteCount = await db.getFirstAsync<CountRow>(
-      'SELECT COUNT(*) AS count FROM notes WHERE folder_id = ?',
-      [id],
-    );
-    const fileCount = await db.getFirstAsync<CountRow>(
-      'SELECT COUNT(*) AS count FROM files WHERE folder_id = ?',
-      [id],
+    const row = await db.getFirstAsync<{
+      folders: number;
+      notes: number;
+      files: number;
+    }>(
+      `SELECT
+         (SELECT COUNT(*) FROM folders WHERE parent_id = ?) AS folders,
+         (SELECT COUNT(*) FROM notes WHERE folder_id = ?) AS notes,
+         (SELECT COUNT(*) FROM files WHERE folder_id = ?) AS files`,
+      [id, id, id],
     );
     return {
-      folders: folderCount?.count ?? 0,
-      notes: noteCount?.count ?? 0,
-      files: fileCount?.count ?? 0,
+      folders: row?.folders ?? 0,
+      notes: row?.notes ?? 0,
+      files: row?.files ?? 0,
     };
   }
 
@@ -463,11 +467,12 @@ export class SQLiteDB implements MindBoxDB {
 
   async searchNotes(query: string): Promise<Note[]> {
     const db = this.getDb();
-    const pattern = `%${query}%`;
+    const pattern = escapeLikePattern(query);
     const rows = await db.getAllAsync<NoteRow>(
       `SELECT * FROM notes
-       WHERE title LIKE ? COLLATE NOCASE OR content LIKE ? COLLATE NOCASE
-       ORDER BY updated_at DESC`,
+       WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE OR content LIKE ? ESCAPE '\\' COLLATE NOCASE
+       ORDER BY updated_at DESC
+       LIMIT 100`,
       [pattern, pattern],
     );
     return rows.map(rowToNote);
@@ -567,11 +572,12 @@ export class SQLiteDB implements MindBoxDB {
 
   async searchFiles(query: string): Promise<FolderFile[]> {
     const db = this.getDb();
-    const pattern = `%${query}%`;
+    const pattern = escapeLikePattern(query);
     const rows = await db.getAllAsync<FileRow>(
       `SELECT * FROM files
-       WHERE name LIKE ? COLLATE NOCASE OR extension LIKE ? COLLATE NOCASE OR file_kind LIKE ? COLLATE NOCASE
-       ORDER BY updated_at DESC`,
+       WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE OR extension LIKE ? ESCAPE '\\' COLLATE NOCASE OR file_kind LIKE ? ESCAPE '\\' COLLATE NOCASE
+       ORDER BY updated_at DESC
+       LIMIT 100`,
       [pattern, pattern, pattern],
     );
     return rows.map(rowToFolderFile);

@@ -6,6 +6,8 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
   return `
   var currentHighlights = ${initialHighlightsJson};
   var hoverCard = null;
+  var activeHoverHighlightId = null;
+  var lastTouchTime = 0;
 
   function ensureHoverCard() {
     if (!hoverCard) {
@@ -18,7 +20,28 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
   }
 
   function hideHoverCard() {
+    activeHoverHighlightId = null;
     if (hoverCard) hoverCard.style.display = 'none';
+  }
+
+  function showHoverCard(mark) {
+    var html = mark.getAttribute('data-comment-html');
+    if (!html) return;
+    var card = ensureHoverCard();
+    card.innerHTML = html;
+    card.style.display = 'block';
+    var rect = mark.getBoundingClientRect();
+    var cardHeight = card.offsetHeight || 120;
+    var top = rect.bottom + 8;
+    if (top + cardHeight > window.innerHeight - 12 && rect.top - cardHeight - 8 >= 12) {
+      top = rect.top - cardHeight - 8;
+    } else {
+      top = Math.min(window.innerHeight - 140, Math.max(12, top));
+    }
+    var left = Math.min(window.innerWidth - 280, Math.max(12, rect.left));
+    card.style.top = top + 'px';
+    card.style.left = left + 'px';
+    activeHoverHighlightId = mark.getAttribute('data-highlight-id');
   }
 
   function unwrapHighlights() {
@@ -111,16 +134,29 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
     return bestIdx;
   }
 
-  function wrapDomRange(startIdx, endIdx, hl) {
-    var root = getContentRoot();
-    if (!root) return false;
-    var nodes = collectTextNodes(root);
-    var indexed = buildFullTextIndex(nodes);
-    var segments = [];
+  function findFirstEntryIndex(map, startIdx) {
+    var lo = 0;
+    var hi = map.length - 1;
+    var ans = map.length;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (map[mid].end > startIdx) {
+        ans = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return ans;
+  }
 
-    for (var i = 0; i < indexed.map.length; i++) {
-      var entry = indexed.map[i];
-      if (entry.end <= startIdx || entry.start >= endIdx) continue;
+  function wrapIndexedRange(map, startIdx, endIdx, hl) {
+    var segments = [];
+    var i = findFirstEntryIndex(map, startIdx);
+
+    for (; i < map.length; i++) {
+      var entry = map[i];
+      if (entry.start >= endIdx) break;
       if (entry.node.parentElement && entry.node.parentElement.closest('mark.hl')) {
         return false; // Skip overlapping highlights
       }
@@ -157,21 +193,40 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
     var root = getContentRoot();
     if (!root || currentHighlights.length === 0) return;
 
+    var nodes = collectTextNodes(root);
+    var indexed = buildFullTextIndex(nodes);
+    var accepted = [];
+
     for (var i = 0; i < currentHighlights.length; i++) {
       var hl = currentHighlights[i];
-      var nodes = collectTextNodes(root);
-      var indexed = buildFullTextIndex(nodes);
       var idx = findBestMatch(indexed.full, hl.exact, hl.prefix || '', hl.suffix || '');
-      if (idx !== -1) {
-        wrapDomRange(idx, idx + hl.exact.length, hl);
+      if (idx === -1) continue;
+      var start = idx;
+      var end = idx + hl.exact.length;
+      var overlaps = false;
+      for (var j = 0; j < accepted.length; j++) {
+        if (accepted[j].start < end && start < accepted[j].end) {
+          overlaps = true;
+          break;
+        }
       }
+      if (!overlaps) {
+        accepted.push({ hl: hl, start: start, end: end });
+      }
+    }
+
+    // Wrap strictly back-to-front so splitting a text node never shifts earlier offsets.
+    accepted.sort(function (a, b) {
+      return b.start - a.start;
+    });
+    for (var k = 0; k < accepted.length; k++) {
+      wrapIndexedRange(indexed.map, accepted[k].start, accepted[k].end, accepted[k].hl);
     }
   }
 
   function getSelectionContext(range) {
     var root = getContentRoot();
     if (!root) return { prefix: '', suffix: '' };
-    var nodes = collectTextNodes(root);
     var prefix = '';
     var suffix = '';
     try {
@@ -238,41 +293,53 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
 
   document.addEventListener('selectionchange', handleSelectionCheck);
   document.addEventListener('mouseup', handleSelectionCheck);
+  document.addEventListener('touchstart', function () {
+    lastTouchTime = Date.now();
+  }, { passive: true });
   document.addEventListener('touchend', handleSelectionCheck);
+  window.addEventListener('scroll', hideHoverCard, { passive: true });
 
   document.addEventListener('click', function (e) {
     var mark = e.target && e.target.closest ? e.target.closest('mark.hl[data-highlight-id]') : null;
-    if (mark) {
-      var sel = window.getSelection();
-      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
-        return; // User is selecting text across a highlight
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      postToApp({
-        type: 'HIGHLIGHT_TAPPED',
-        highlightId: mark.getAttribute('data-highlight-id'),
-        color: mark.getAttribute('data-color') || 'yellow'
-      });
+    if (!mark) {
+      hideHoverCard();
+      return;
     }
+    var sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+      return; // User is selecting text across a highlight
+    }
+    e.preventDefault();
+    e.stopPropagation();
+
+    var hlId = mark.getAttribute('data-highlight-id');
+    var isTouch = (lastTouchTime > 0 && Date.now() - lastTouchTime < 1000) || e.pointerType === 'touch';
+    if (isTouch && mark.classList.contains('has-comment') && mark.getAttribute('data-comment-html')) {
+      if (activeHoverHighlightId === hlId && hoverCard && hoverCard.style.display === 'block') {
+        hideHoverCard();
+      } else {
+        showHoverCard(mark);
+      }
+    } else {
+      hideHoverCard();
+    }
+
+    postToApp({
+      type: 'HIGHLIGHT_TAPPED',
+      highlightId: hlId,
+      color: mark.getAttribute('data-color') || 'yellow'
+    });
   });
 
   document.addEventListener('mouseover', function (e) {
+    if (Date.now() - lastTouchTime < 700) return;
     var mark = e.target && e.target.closest ? e.target.closest('mark.hl.has-comment[data-comment-html]') : null;
     if (!mark) return;
-    var html = mark.getAttribute('data-comment-html');
-    if (!html) return;
-    var card = ensureHoverCard();
-    card.innerHTML = html;
-    card.style.display = 'block';
-    var rect = mark.getBoundingClientRect();
-    var top = Math.min(window.innerHeight - 140, Math.max(12, rect.bottom + 8));
-    var left = Math.min(window.innerWidth - 280, Math.max(12, rect.left));
-    card.style.top = top + 'px';
-    card.style.left = left + 'px';
+    showHoverCard(mark);
   });
 
   document.addEventListener('mouseout', function (e) {
+    if (Date.now() - lastTouchTime < 700) return;
     var mark = e.target && e.target.closest ? e.target.closest('mark.hl.has-comment') : null;
     if (mark) hideHoverCard();
   });

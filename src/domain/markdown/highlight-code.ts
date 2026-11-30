@@ -1,3 +1,8 @@
+import { maskHtmlBlocks, restoreHtmlBlocks } from './sanitize';
+
+const MAX_HIGHLIGHT_SINGLE_BLOCK_CHARS = 25_000;
+const MAX_HIGHLIGHT_TOTAL_CHARS = 100_000;
+
 const KEYWORDS = new Set([
   'abstract', 'and', 'as', 'async', 'await', 'bool', 'break', 'case', 'catch',
   'char', 'class', 'const', 'constexpr', 'constructor', 'continue', 'def',
@@ -93,48 +98,60 @@ export function highlightCodeText(rawCode: string, lang = ''): string {
   return result;
 }
 
-function wrapCodeBlock(cleanLang: string, innerHtml: string): string {
-  const rawCode = unescapeBasicHtml(innerHtml.replace(/<[^>]+>/g, '')).replace(
-    /\n$/,
-    '',
-  );
-  const highlighted = highlightCodeText(rawCode, cleanLang);
+function wrapCodeBlock(
+  cleanLang: string,
+  rawCode: string,
+  highlight: boolean,
+): string {
+  const codeHtml = highlight
+    ? highlightCodeText(rawCode, cleanLang)
+    : escapeHtml(rawCode);
   const label = cleanLang || 'code';
-  return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button type="button" class="code-copy-btn" data-copy-code="1">Copy</button></div><pre><code>${highlighted}</code></pre></div>`;
+  return `<div class="code-block"><div class="code-head"><span class="code-lang">${escapeHtml(label)}</span><button type="button" class="code-copy-btn" data-copy-code="1">Copy</button></div><pre><code>${codeHtml}</code></pre></div>`;
 }
+
+const PRE_BLOCK_RE =
+  /<pre(?:\s+((?:"[^"]*"|'[^']*'|[^>"'])*))?>\s*(?:<code(?:\s+((?:"[^"]*"|'[^']*'|[^>"'])*))?>([\s\S]*?)<\/code>\s*<\/pre>|([\s\S]*?)<\/pre>)/gi;
 
 /**
  * Enhances <pre><code>...</code></pre> and standalone <pre>...</pre> blocks
  * with syntax highlighting and a compact header bar displaying language + Copy button.
+ * Falls back to escaped plain code (preserving the Copy header) when a single block or
+ * cumulative highlighted code exceeds safe DOM budget limits.
  */
 export function enhanceCodeBlocks(html: string): string {
-  const wrapped: string[] = [];
-  const withCodeTag = html.replace(
-    /<pre(?:\s+([^>]*))?>\s*<code(?:\s+([^>]*))?>([\s\S]*?)<\/code>\s*<\/pre>/gi,
-    (_full, preAttrs: string | undefined, codeAttrs: string | undefined, innerHtml: string) => {
+  const { masked, blocks } = maskHtmlBlocks(html, { includeCode: false });
+  let remainingBudget = MAX_HIGHLIGHT_TOTAL_CHARS;
+
+  PRE_BLOCK_RE.lastIndex = 0;
+  const enhanced = masked.replace(
+    PRE_BLOCK_RE,
+    (
+      _full,
+      preAttrs: string | undefined,
+      codeAttrs: string | undefined,
+      codeInner: string | undefined,
+      plainInner: string | undefined,
+    ) => {
+      const innerHtml = codeInner ?? plainInner ?? '';
       const langMatch = `${codeAttrs ?? ''} ${preAttrs ?? ''}`.match(
         /language-([^\s"']+)/i,
       );
       const cleanLang = (langMatch?.[1] ?? '').trim();
-      const idx = wrapped.length;
-      wrapped.push(wrapCodeBlock(cleanLang, innerHtml));
-      return `@@MINDBOX_CODEBLOCK_${idx}@@`;
+      const rawCode = unescapeBasicHtml(
+        innerHtml.replace(/<[^>]+>/g, ''),
+      ).replace(/\n$/, '');
+
+      const shouldHighlight =
+        rawCode.length <= MAX_HIGHLIGHT_SINGLE_BLOCK_CHARS &&
+        rawCode.length <= remainingBudget;
+      if (shouldHighlight) {
+        remainingBudget -= rawCode.length;
+      }
+
+      return wrapCodeBlock(cleanLang, rawCode, shouldHighlight);
     },
   );
 
-  const withPlainPre = withCodeTag.replace(
-    /<pre(?:\s+([^>]*))?>([\s\S]*?)<\/pre>/gi,
-    (_full, preAttrs: string | undefined, innerHtml: string) => {
-      const langMatch = (preAttrs ?? '').match(/language-([^\s"']+)/i);
-      const cleanLang = (langMatch?.[1] ?? '').trim();
-      const idx = wrapped.length;
-      wrapped.push(wrapCodeBlock(cleanLang, innerHtml));
-      return `@@MINDBOX_CODEBLOCK_${idx}@@`;
-    },
-  );
-
-  return withPlainPre.replace(
-    /@@MINDBOX_CODEBLOCK_(\d+)@@/g,
-    (_m, idx: string) => wrapped[parseInt(idx, 10)] ?? '',
-  );
+  return restoreHtmlBlocks(enhanced, blocks);
 }

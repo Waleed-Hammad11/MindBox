@@ -25,19 +25,22 @@ export function EmptyState({
   return (
     <View style={styles.container}>
       <View style={[styles.iconBox, { backgroundColor: theme.panel3 }]}>
-        <Feather name="file-text" size={30} color={theme.h2} />
+        <Feather name="file-text" size={30} color={theme.accent} />
       </View>
       <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
       <Text style={[styles.subtitle, { color: theme.muted }]}>{subtitle}</Text>
 
       {primaryLabel && onPrimaryAction ? (
         <TouchableOpacity
-          style={[styles.primaryBtn, { backgroundColor: theme.h2 }]}
+          style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
           onPress={onPrimaryAction}
           activeOpacity={0.8}
+          accessibilityRole="button"
         >
-          <Feather name="plus" size={18} color="#fff" />
-          <Text style={styles.primaryText}>{primaryLabel}</Text>
+          <Feather name="plus" size={18} color={theme.onAccent} />
+          <Text style={[styles.primaryText, { color: theme.onAccent }]}>
+            {primaryLabel}
+          </Text>
         </TouchableOpacity>
       ) : null}
 
@@ -49,8 +52,9 @@ export function EmptyState({
           ]}
           onPress={onSecondaryAction}
           activeOpacity={0.75}
+          accessibilityRole="button"
         >
-          <Text style={[styles.secondaryText, { color: theme.h2 }]}>
+          <Text style={[styles.secondaryText, { color: theme.accent }]}>
             {secondaryLabel}
           </Text>
         </TouchableOpacity>
@@ -99,7 +103,6 @@ const styles = StyleSheet.create({
     minWidth: 180,
   },
   primaryText: {
-    color: '#fff',
     fontSize: 15,
     fontWeight: '700',
   },

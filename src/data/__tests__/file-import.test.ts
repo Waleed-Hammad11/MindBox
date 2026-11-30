@@ -1,33 +1,50 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { FakeDB } from '../fake-db';
 import {
   detectFormatFromFilename,
   extractTitleFromFilename,
+  importAnyFileFromUri,
   importFileContent,
+  importFileFromUri,
   isSupportedTextDocument,
   LARGE_FILE_BYTES,
+  MAX_ATTACHMENT_BYTES,
   MAX_FILE_BYTES,
   pickAndImportFile,
   pickAndImportFiles,
 } from '../file-import';
+
+const mockCopy = jest.fn().mockResolvedValue(undefined);
+const mockDelete = jest.fn();
+const mockText = jest.fn().mockResolvedValue('# Mocked File\nContent from URI');
+let mockUriFileSize = 2048;
 
 jest.mock('expo-document-picker', () => ({
   getDocumentAsync: jest.fn(),
 }));
 
 jest.mock('expo-file-system', () => ({
-  Paths: { document: 'file:///mock-docs' },
+  Paths: {
+    document: 'file:///mock-docs',
+    cache: { uri: 'file:///cache/' },
+  },
   Directory: jest.fn().mockImplementation((...args: unknown[]) => ({
     uri: `file:///mock-docs/${String(args[1] ?? '')}`,
     create: jest.fn(),
   })),
   File: jest.fn().mockImplementation((...args: unknown[]) => ({
-    uri: typeof args[0] === 'string' ? args[0] : `file:///mock-docs/mindbox-files/${String(args[1] ?? 'file')}`,
-    size: 2048,
+    uri:
+      typeof args[0] === 'string'
+        ? args[0]
+        : `file:///mock-docs/mindbox-files/${String(args[1] ?? 'file')}`,
+    get size() {
+      return mockUriFileSize;
+    },
     exists: true,
-    copy: jest.fn().mockResolvedValue(undefined),
-    delete: jest.fn(),
-    text: jest.fn().mockResolvedValue('# Mocked File\nContent from URI'),
+    copy: mockCopy,
+    delete: mockDelete,
+    text: mockText,
   })),
 }));
 
@@ -37,10 +54,12 @@ describe('File import pipeline', () => {
   beforeEach(async () => {
     db = new FakeDB();
     await db.initialize();
+    mockUriFileSize = 2048;
+    mockText.mockResolvedValue('# Mocked File\nContent from URI');
     jest.clearAllMocks();
   });
 
-  it('detects markdown vs html format from filenames and fallback content', () => {
+  it('detects markdown vs html format from filenames, MIME types, and broadened 16KB heuristics', () => {
     expect(detectFormatFromFilename('lecture.md')).toBe('markdown');
     expect(detectFormatFromFilename('notes.markdown')).toBe('markdown');
     expect(detectFormatFromFilename('readme.txt')).toBe('markdown');
@@ -51,6 +70,53 @@ describe('File import pipeline', () => {
       'html',
     );
     expect(detectFormatFromFilename('unknown', '# Heading\nBody')).toBe('markdown');
+
+    // Extensionless MIME preservation (even for plain text or fragments > 2KB)
+    expect(
+      detectFormatFromFilename('Shared Clip', 'Plain fragment', 'text/html'),
+    ).toBe('html');
+    expect(
+      detectFormatFromFilename('Shared Clip', '<span>Tag</span>', 'application/xhtml+xml'),
+    ).toBe('html');
+    // Explicit .md/.txt overrides text/html MIME
+    expect(detectFormatFromFilename('notes.md', '<h1>Title</h1>', 'text/html')).toBe(
+      'markdown',
+    );
+    expect(detectFormatFromFilename('plain.txt', '<p>Hi</p>', 'text/html')).toBe(
+      'markdown',
+    );
+
+    // Broadened 16KB fragment heuristics
+    const longCss = `.a { color: red; }\n`.repeat(180); // > 3,000 chars
+    expect(
+      detectFormatFromFilename('unknown', `<style>${longCss}</style><div>Body</div>`),
+    ).toBe('html');
+    expect(
+      detectFormatFromFilename('unknown', '<svg viewBox="0 0 10 10"><circle r="4"/></svg>'),
+    ).toBe('html');
+    expect(
+      detectFormatFromFilename('unknown', '<ul><li>One</li><li>Two</li></ul>'),
+    ).toBe('html');
+    expect(
+      detectFormatFromFilename('unknown', '<details><summary>Q</summary><p>A</p></details>'),
+    ).toBe('html');
+    expect(
+      detectFormatFromFilename(
+        'unknown',
+        '# Markdown Note\n\n```html\n<div>Code sample</div>\n```',
+      ),
+    ).toBe('markdown');
+  });
+
+  it('preserves extensionless text/html format through importFileContent', async () => {
+    const longBody = 'x'.repeat(2500);
+    const { note } = await importFileContent(db, {
+      content: `${longBody}<ul><li>Item</li></ul>`,
+      fileName: 'Web Clip',
+      folderId: null,
+      mimeType: 'text/html; charset=utf-8',
+    });
+    expect(note.format).toBe('html');
   });
 
   it('extracts clean titles from filenames across OS path separators', () => {
@@ -98,7 +164,22 @@ describe('File import pipeline', () => {
     expect(bigRes.isLarge).toBe(true);
   });
 
-  it('rejects empty or oversized files', async () => {
+  it('rejects multi-byte UTF-8 content exceeding MAX_FILE_BYTES even when JS string length is under 10M', async () => {
+    // 3.5M CJK chars = 3.5M JS string length (< 10M), but 10.5M UTF-8 bytes (> MAX_FILE_BYTES)
+    const cjkOverLimit = '你'.repeat(3_500_000);
+    expect(cjkOverLimit.length).toBeLessThan(MAX_FILE_BYTES);
+
+    await expect(
+      importFileContent(db, {
+        content: cjkOverLimit,
+        fileName: 'cjk-big.md',
+        folderId: null,
+        size: -1,
+      }),
+    ).rejects.toThrow('too large');
+  });
+
+  it('rejects empty or oversized files and checks file:// size before reading', async () => {
     await expect(
       importFileContent(db, {
         content: '   \n  ',
@@ -115,9 +196,48 @@ describe('File import pipeline', () => {
         size: MAX_FILE_BYTES + 1,
       }),
     ).rejects.toThrow('too large');
+
+    mockUriFileSize = MAX_FILE_BYTES + 10;
+    await expect(
+      importFileFromUri(db, {
+        uri: 'file:///cache/too-big.md',
+        fileName: 'too-big.md',
+        folderId: null,
+      }),
+    ).rejects.toThrow('too large');
+    expect(mockText).not.toHaveBeenCalled();
+
+    mockUriFileSize = MAX_ATTACHMENT_BYTES + 10;
+    await expect(
+      importAnyFileFromUri(db, {
+        uri: 'file:///cache/too-big.pdf',
+        fileName: 'too-big.pdf',
+        folderId: null,
+        mimeType: 'application/pdf',
+      }),
+    ).rejects.toThrow('too large');
+    expect(mockCopy).not.toHaveBeenCalled();
   });
 
-  it('handles canceled and successful document picker flows', async () => {
+  it('cleans up persisted attachment file if db.createFile fails', async () => {
+    jest.spyOn(db, 'createFile').mockRejectedValueOnce(new Error('DB write failed'));
+
+    await expect(
+      importAnyFileFromUri(db, {
+        uri: 'file:///cache/lecture.pdf',
+        fileName: 'lecture.pdf',
+        folderId: null,
+        mimeType: 'application/pdf',
+        size: 2048,
+      }),
+    ).rejects.toThrow('DB write failed');
+
+    expect(mockCopy).toHaveBeenCalledTimes(1);
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+    expect(File).toHaveBeenCalled();
+  });
+
+  it('handles canceled and successful document picker flows and cleans up temp cache', async () => {
     const mockedPick = DocumentPicker.getDocumentAsync as jest.Mock;
     mockedPick.mockResolvedValueOnce({ canceled: true, assets: null });
 
@@ -144,6 +264,7 @@ describe('File import pipeline', () => {
       expect(okRes.note.format).toBe('markdown');
       expect(okRes.note.content).toBe('# Mocked File\nContent from URI');
     }
+    expect(mockDelete).toHaveBeenCalledTimes(1);
   });
 
   it('batch-imports mixed Markdown notes and PDF/Office/Image attachments into a folder', async () => {
@@ -189,5 +310,6 @@ describe('File import pipeline', () => {
     expect((await db.getNotes(folder.id)).length).toBe(1);
     const files = await db.getFiles(folder.id);
     expect(files.map((f) => f.fileKind).sort()).toEqual(['pdf', 'word']);
+    expect(mockDelete).toHaveBeenCalledTimes(3);
   });
 });

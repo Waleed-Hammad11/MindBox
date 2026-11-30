@@ -134,11 +134,12 @@ export function CommentEditorModal({
         style={[
           styles.outer,
           layoutMode === 'mini' && styles.miniOuter,
-          { backgroundColor: layoutMode === 'full' ? theme.background : 'rgba(0,0,0,0.45)' },
+          { backgroundColor: layoutMode === 'full' ? theme.background : theme.scrim },
         ]}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          accessibilityViewIsModal={true}
           style={[
             styles.sheet,
             layoutMode === 'mini' && styles.miniSheet,
@@ -152,7 +153,12 @@ export function CommentEditorModal({
           ]}
         >
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
-            <TouchableOpacity style={styles.iconBtn} onPress={onClose}>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close comment editor"
+            >
               <Feather name="x" size={20} color={theme.text} />
             </TouchableOpacity>
             <Text style={[styles.headerTitle, { color: theme.text }]}>
@@ -165,7 +171,8 @@ export function CommentEditorModal({
                   m === 'full' ? 'split' : m === 'split' ? 'mini' : 'full',
                 )
               }
-              accessibilityLabel="Switch editor mode"
+              accessibilityRole="button"
+              accessibilityLabel={`Switch editor layout, currently ${layoutMode}`}
             >
               <Feather
                 name={layoutMode === 'full' ? 'minimize-2' : 'maximize-2'}
@@ -174,10 +181,12 @@ export function CommentEditorModal({
               />
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.saveBtn, { backgroundColor: theme.h2 }]}
+              style={[styles.saveBtn, { backgroundColor: theme.accent }]}
               onPress={handleCommitSave}
+              accessibilityRole="button"
+              accessibilityLabel="Save comment"
             >
-              <Text style={styles.saveText}>Save</Text>
+              <Text style={[styles.saveText, { color: theme.onAccent }]}>Save</Text>
             </TouchableOpacity>
           </View>
 
@@ -186,27 +195,33 @@ export function CommentEditorModal({
           </Text>
 
           <View
+            accessibilityRole="tablist"
             style={[
               styles.tabs,
               { backgroundColor: theme.panel, borderColor: theme.border },
             ]}
           >
-            {(['edit', 'both', 'preview'] as const).map((t) => (
-              <TouchableOpacity
-                key={t}
-                style={[styles.tabBtn, tab === t && { backgroundColor: theme.panel2 }]}
-                onPress={() => setTab(t)}
-              >
-                <Text
-                  style={[
-                    styles.tabText,
-                    { color: tab === t ? theme.text : theme.muted },
-                  ]}
+            {(['edit', 'both', 'preview'] as const).map((t) => {
+              const active = tab === t;
+              return (
+                <TouchableOpacity
+                  key={t}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={[styles.tabBtn, active && { backgroundColor: theme.accent }]}
+                  onPress={() => setTab(t)}
                 >
-                  {t === 'edit' ? 'Edit' : t === 'both' ? 'Both' : 'Preview'}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.tabText,
+                      { color: active ? theme.onAccent : theme.muted },
+                    ]}
+                  >
+                    {t === 'edit' ? 'Edit' : t === 'both' ? 'Both' : 'Preview'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
           <View style={[styles.workspace, tab === 'both' && styles.splitRow]}>
@@ -296,8 +311,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
-    minWidth: 42,
-    minHeight: 42,
+    minWidth: 44,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -309,13 +324,12 @@ const styles = StyleSheet.create({
   },
   saveBtn: {
     paddingHorizontal: 16,
-    minHeight: 36,
-    borderRadius: 8,
+    minHeight: 40,
+    borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
   saveText: {
-    color: '#fff',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -335,7 +349,7 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
-    minHeight: 34,
+    minHeight: 38,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',

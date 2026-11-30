@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -7,6 +7,7 @@ import {
   Text,
   TouchableOpacity,
   FlatList,
+  useWindowDimensions,
   StyleSheet,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -32,6 +33,9 @@ interface NotesPanelProps {
   onDelete: (highlightId: string) => void;
   onCopyAllNotes: () => void;
   onClose: () => void;
+  unsupportedInOriginal?: boolean;
+  onSwitchToReading?: () => void;
+  feedbackText?: string | null;
 }
 
 export function NotesPanel({
@@ -43,13 +47,32 @@ export function NotesPanel({
   onDelete,
   onCopyAllNotes,
   onClose,
+  unsupportedInOriginal = false,
+  onSwitchToReading,
+  feedbackText,
 }: NotesPanelProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+
+  const [rendered, setRendered] = useState(visible);
+  const [localFeedback, setLocalFeedback] = useState<string | null>(null);
   const slideAnim = useRef(new Animated.Value(0)).current;
+  const renderedRef = useRef(visible);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const drawerWidth = Math.max(260, Math.min(360, Math.round(screenWidth * 0.86)));
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (visible) {
+      renderedRef.current = true;
+      setRendered(true);
       slideAnim.setValue(0);
       Animated.timing(slideAnim, {
         toValue: 1,
@@ -57,28 +80,62 @@ export function NotesPanel({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
+    } else if (renderedRef.current) {
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 190,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          renderedRef.current = false;
+          setRendered(false);
+          setLocalFeedback(null);
+        }
+      });
     }
   }, [visible, slideAnim]);
 
+  const handleCopyAll = () => {
+    onCopyAllNotes();
+    if (feedbackText === undefined) {
+      setLocalFeedback('Highlights copied as Markdown');
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = setTimeout(() => setLocalFeedback(null), 1900);
+    }
+  };
+
+  const activeFeedback = feedbackText !== undefined ? feedbackText : localFeedback;
+
   const translateX = slideAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [360, 0],
+    outputRange: [drawerWidth, 0],
   });
 
   return (
     <Modal
-      visible={visible}
+      visible={rendered}
       transparent
       animationType="none"
       onRequestClose={onClose}
     >
-      <Animated.View style={[styles.backdrop, { opacity: slideAnim }]}>
-        <TouchableOpacity style={styles.scrim} activeOpacity={1} onPress={onClose} />
+      <Animated.View
+        style={[styles.backdrop, { backgroundColor: theme.scrim, opacity: slideAnim }]}
+      >
+        <TouchableOpacity
+          style={styles.scrim}
+          activeOpacity={1}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close highlights panel"
+        />
 
         <Animated.View
+          accessibilityViewIsModal={true}
           style={[
             styles.drawer,
             {
+              width: drawerWidth,
               backgroundColor: theme.panel,
               borderColor: theme.border,
               paddingTop: Math.max(14, insets.top),
@@ -95,21 +152,73 @@ export function NotesPanel({
               {items.length > 0 ? (
                 <TouchableOpacity
                   style={styles.copyAllBtn}
-                  onPress={onCopyAllNotes}
+                  onPress={handleCopyAll}
+                  accessibilityRole="button"
                   accessibilityLabel="Copy all highlights and comments"
                 >
-                  <Feather name="copy" size={16} color={theme.h2} />
+                  <Feather
+                    name={activeFeedback ? 'check' : 'copy'}
+                    size={16}
+                    color={theme.accent}
+                  />
                 </TouchableOpacity>
               ) : null}
               <TouchableOpacity
                 onPress={onClose}
                 style={styles.closeBtn}
+                accessibilityRole="button"
                 accessibilityLabel="Close notes panel"
               >
                 <Feather name="x" size={19} color={theme.muted} />
               </TouchableOpacity>
             </View>
           </View>
+
+          {activeFeedback ? (
+            <View
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.feedbackBar,
+                { backgroundColor: theme.accentSoft, borderBottomColor: theme.border },
+              ]}
+            >
+              <Feather name="check-circle" size={14} color={theme.accent} />
+              <Text style={[styles.feedbackText, { color: theme.text }]}>
+                {activeFeedback}
+              </Text>
+            </View>
+          ) : null}
+
+          {unsupportedInOriginal ? (
+            <View
+              style={[
+                styles.noticeBox,
+                { backgroundColor: theme.callout, borderBottomColor: theme.border },
+              ]}
+            >
+              <View style={styles.noticeRow}>
+                <Feather name="info" size={15} color={theme.accent} />
+                <Text style={[styles.noticeText, { color: theme.text }]}>
+                  Original layout hides inline highlights. Reading view displays highlights and lets you add new ones.
+                </Text>
+              </View>
+              {onSwitchToReading ? (
+                <TouchableOpacity
+                  style={[styles.switchBtn, { backgroundColor: theme.accent }]}
+                  onPress={() => {
+                    onSwitchToReading();
+                    onClose();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Switch to Reading view"
+                >
+                  <Text style={[styles.switchBtnText, { color: theme.onAccent }]}>
+                    Switch to Reading
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
 
           {items.length === 0 ? (
             <View style={styles.empty}>
@@ -118,7 +227,9 @@ export function NotesPanel({
                 No highlights yet
               </Text>
               <Text style={[styles.emptySub, { color: theme.muted }]}>
-                Select text in the note to highlight or add a comment.
+                {unsupportedInOriginal
+                  ? 'Switch to Reading view and select text to highlight or add a comment.'
+                  : 'Select text in the note to highlight or add a comment.'}
               </Text>
             </View>
           ) : (
@@ -139,15 +250,18 @@ export function NotesPanel({
                         styles.quoteBox,
                         {
                           backgroundColor: bgTint,
-                          borderLeftColor: barColor,
+                          borderStartColor: barColor,
                         },
                       ]}
                       disabled={!found}
                       onPress={() => {
+                        if (unsupportedInOriginal) onSwitchToReading?.();
                         onGoTo(highlight.id);
                         onClose();
                       }}
                       activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Jump to highlight: ${highlight.exact}`}
                     >
                       <Text style={[styles.quoteText, { color: theme.text }]}>
                         {highlight.exact}
@@ -169,18 +283,21 @@ export function NotesPanel({
                         <TouchableOpacity
                           style={styles.cardBtn}
                           onPress={() => {
+                            if (unsupportedInOriginal) onSwitchToReading?.();
                             onGoTo(highlight.id);
                             onClose();
                           }}
+                          accessibilityRole="button"
                         >
-                          <Text style={[styles.cardBtnText, { color: theme.h2 }]}>
-                            Go to
+                          <Text style={[styles.cardBtnText, { color: theme.accent }]}>
+                            {unsupportedInOriginal ? 'Go to (Reading)' : 'Go to'}
                           </Text>
                         </TouchableOpacity>
                       ) : null}
                       <TouchableOpacity
                         style={styles.cardBtn}
                         onPress={() => onEdit(highlight)}
+                        accessibilityRole="button"
                       >
                         <Text style={[styles.cardBtnText, { color: theme.muted }]}>
                           Edit
@@ -189,6 +306,7 @@ export function NotesPanel({
                       <TouchableOpacity
                         style={styles.cardBtn}
                         onPress={() => onOpenEditor(highlight)}
+                        accessibilityRole="button"
                       >
                         <Text style={[styles.cardBtnText, { color: theme.muted }]}>
                           Open
@@ -197,6 +315,7 @@ export function NotesPanel({
                       <TouchableOpacity
                         style={styles.cardBtn}
                         onPress={() => onDelete(highlight.id)}
+                        accessibilityRole="button"
                       >
                         <Text style={[styles.cardBtnText, { color: theme.danger }]}>
                           Delete
@@ -218,23 +337,20 @@ const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   scrim: {
     flex: 1,
   },
   drawer: {
-    width: '84%',
-    maxWidth: 360,
     height: '100%',
-    borderLeftWidth: 1,
+    borderStartWidth: 1,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: 16,
-    paddingRight: 8,
+    paddingStart: 16,
+    paddingEnd: 8,
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -247,8 +363,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   copyAllBtn: {
-    minWidth: 40,
-    minHeight: 40,
+    minWidth: 44,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -257,6 +373,47 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  feedbackBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  feedbackText: {
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+  },
+  noticeBox: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  noticeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  switchBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  switchBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   empty: {
     flex: 1,
@@ -280,7 +437,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   quoteBox: {
-    borderLeftWidth: 3,
+    borderStartWidth: 3,
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 7,
@@ -289,11 +446,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
-  commentText: {
-    fontSize: 13.5,
-    lineHeight: 19,
-    marginTop: 8,
-  },
   notFound: {
     fontSize: 12,
     fontWeight: '600',
@@ -301,16 +453,18 @@ const styles = StyleSheet.create({
   },
   cardActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 14,
+    gap: 6,
     marginTop: 8,
   },
   cardBtn: {
-    minHeight: 32,
+    minHeight: 44,
+    paddingHorizontal: 8,
     justifyContent: 'center',
   },
   cardBtnText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
   },
 });

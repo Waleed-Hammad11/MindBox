@@ -23,9 +23,17 @@ export interface IncomingSharePayload extends IncomingShareItem {
   items?: IncomingShareItem[] | null;
 }
 
+export interface ShareImportResult {
+  items: ImportedItemResult[];
+  partialErrors: string[];
+}
+
 interface NativeShareIntentModule {
   consumePendingShare?: () => Promise<IncomingSharePayload | null>;
 }
+
+const UUID_CACHE_PREFIX_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i;
 
 /**
  * Returns true if the incoming URL points to a shared or opened local/content file
@@ -38,7 +46,8 @@ export function isFileShareUrl(url: string | null | undefined): boolean {
 }
 
 /**
- * Extracts a best-effort filename from a file:// or content:// URI.
+ * Extracts a best-effort filename from a file:// or content:// URI,
+ * stripping leading `<uuid>_` cache prefixes if present.
  */
 export function extractFileNameFromUri(uri: string): string {
   const withoutQuery = uri.split('?')[0].split('#')[0];
@@ -46,9 +55,12 @@ export function extractFileNameFromUri(uri: string): string {
   const rawSegment = lastSlash >= 0 ? withoutQuery.slice(lastSlash + 1) : withoutQuery;
   try {
     const decoded = decodeURIComponent(rawSegment).trim();
-    return decoded || 'Imported File';
+    const stripped = decoded.replace(UUID_CACHE_PREFIX_RE, '').trim();
+    return stripped || decoded || 'Imported File';
   } catch {
-    return rawSegment.trim() || 'Imported File';
+    const trimmed = rawSegment.trim();
+    const stripped = trimmed.replace(UUID_CACHE_PREFIX_RE, '').trim();
+    return stripped || trimmed || 'Imported File';
   }
 }
 
@@ -108,30 +120,34 @@ export function discardShareBatch(payload: IncomingSharePayload | null): void {
 }
 
 /**
- * Imports one or more shared/opened items (notes OR binary attachments) into target folder.
+ * Imports one or more shared/opened items (notes OR binary attachments) into target folder,
+ * returning both succeeded items and any per-item partial errors.
  */
-export async function handleIncomingShareBatch(
+export async function handleIncomingShareBatchDetailed(
   db: MindBoxDB,
   payload: IncomingSharePayload,
   folderId: string | null = null,
-): Promise<ImportedItemResult[]> {
+): Promise<ShareImportResult> {
   if (payload.error) {
+    discardShareBatch(payload);
     throw new Error(payload.error);
   }
 
   const rawItems = normalizeShareItems(payload);
-  if (rawItems.length === 0) return [];
+  if (rawItems.length === 0) return { items: [], partialErrors: [] };
 
   const results: ImportedItemResult[] = [];
   const errors: string[] = [];
 
   for (const item of rawItems) {
-    if (item.error) {
-      errors.push(item.error);
-      continue;
-    }
-
     try {
+      if (item.error) {
+        errors.push(
+          item.fileName ? `${item.fileName}: ${item.error}` : item.error,
+        );
+        continue;
+      }
+
       if (
         item.content !== undefined &&
         item.content !== null &&
@@ -148,6 +164,7 @@ export async function handleIncomingShareBatch(
           fileName,
           folderId,
           mimeType: item.mimeType,
+          size: item.sizeBytes ?? undefined,
         });
         results.push({
           kind: 'note',
@@ -185,7 +202,27 @@ export async function handleIncomingShareBatch(
     throw new Error(errors.join('\n'));
   }
 
-  return results;
+  return { items: results, partialErrors: errors };
+}
+
+/**
+ * Imports one or more shared/opened items (notes OR binary attachments) into target folder.
+ */
+export async function handleIncomingShareBatch(
+  db: MindBoxDB,
+  payload: IncomingSharePayload,
+  folderId: string | null = null,
+  onPartialErrors?: (errors: string[]) => void,
+): Promise<ImportedItemResult[]> {
+  const { items, partialErrors } = await handleIncomingShareBatchDetailed(
+    db,
+    payload,
+    folderId,
+  );
+  if (partialErrors.length > 0 && onPartialErrors) {
+    onPartialErrors(partialErrors);
+  }
+  return items;
 }
 
 /**

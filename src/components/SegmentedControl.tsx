@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, TouchableOpacity, Text, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, Text, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme';
 
 export interface SegmentOption<T extends string> {
@@ -8,23 +8,30 @@ export interface SegmentOption<T extends string> {
 }
 
 interface SegmentedControlProps<T extends string> {
-  options: [SegmentOption<T>, SegmentOption<T>];
+  options: readonly SegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
+  style?: StyleProp<ViewStyle>;
+  compact?: boolean;
 }
 
 export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  style,
+  compact = false,
 }: SegmentedControlProps<T>) {
   const theme = useTheme();
 
   return (
     <View
+      accessibilityRole="tablist"
       style={[
         styles.container,
+        compact && styles.containerCompact,
         { backgroundColor: theme.panel, borderColor: theme.border },
+        style,
       ]}
     >
       {options.map((opt) => {
@@ -32,18 +39,23 @@ export function SegmentedControl<T extends string>({
         return (
           <TouchableOpacity
             key={opt.value}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
             style={[
               styles.tab,
-              active && { backgroundColor: theme.panel2 },
+              compact && styles.tabCompact,
+              active && { backgroundColor: theme.accent },
             ]}
             onPress={() => onChange(opt.value)}
             activeOpacity={0.75}
           >
             <Text
+              numberOfLines={1}
               style={[
                 styles.label,
+                compact && styles.labelCompact,
                 {
-                  color: active ? theme.text : theme.muted,
+                  color: active ? theme.onAccent : theme.muted,
                   fontWeight: active ? '700' : '500',
                 },
               ]}
@@ -60,20 +72,32 @@ export function SegmentedControl<T extends string>({
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     padding: 3,
     marginHorizontal: 16,
-    marginVertical: 8,
+    marginVertical: 6,
+  },
+  containerCompact: {
+    marginHorizontal: 0,
+    marginVertical: 0,
   },
   tab: {
     flex: 1,
-    minHeight: 36,
-    borderRadius: 8,
+    minHeight: 40,
+    borderRadius: 9,
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  tabCompact: {
+    minHeight: 38,
+    paddingHorizontal: 10,
   },
   label: {
     fontSize: 13.5,
+  },
+  labelCompact: {
+    fontSize: 13,
   },
 });

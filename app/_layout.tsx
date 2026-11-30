@@ -6,72 +6,123 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
-  DeviceEventEmitter,
+  NativeEventEmitter,
+  NativeModules,
   Platform,
   StyleSheet,
+  Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, darkTheme, getThemeByMode } from '../src/theme';
 import { getDB, initializeDB, useFolderStore, useSettingsStore } from '../src/state';
+import { cleanupStaleCaches } from '../src/data/file-storage';
 import {
   consumeNativePendingShare,
   discardShareBatch,
-  handleIncomingShareBatch,
+  handleIncomingShareBatchDetailed,
   isFileShareUrl,
   normalizeShareItems,
   type IncomingSharePayload,
 } from '../src/data/intent-handler';
 import { MovePicker } from '../src/components';
 
+const EMPTY_EXCLUDE_IDS: string[] = [];
+
 export default function RootLayout() {
   const router = useRouter();
   const [dbReady, setDbReady] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
   const { theme, loaded, loadSettings } = useSettingsStore();
-  const [pendingShare, setPendingShare] = useState<IncomingSharePayload | null>(
-    null,
-  );
+  const [pendingShareQueue, setPendingShareQueue] = useState<
+    IncomingSharePayload[]
+  >([]);
   const processingShareRef = useRef(false);
+  const initializingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let mounted = true;
-    async function init() {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const initApp = useCallback(async () => {
+    if (initializingRef.current) return;
+    initializingRef.current = true;
+    setDbError(null);
+    try {
       await initializeDB();
       await loadSettings();
-      if (mounted) setDbReady(true);
+      if (mountedRef.current) {
+        setDbReady(true);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setDbError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to initialize local database.',
+        );
+      }
+    } finally {
+      initializingRef.current = false;
     }
-    void init();
-    return () => {
-      mounted = false;
-    };
   }, [loadSettings]);
 
-  const queueSharePayload = useCallback((payload: IncomingSharePayload | null) => {
-    if (!payload) return;
-    if (payload.error) {
-      Alert.alert('Cannot open file', payload.error);
-      return;
-    }
-    const items = normalizeShareItems(payload);
-    if (items.length === 0) return;
-    setPendingShare(payload);
-  }, []);
+  useEffect(() => {
+    void initApp();
+  }, [initApp]);
+
+  useEffect(() => {
+    if (!dbReady || !loaded) return;
+    void cleanupStaleCaches();
+  }, [dbReady, loaded]);
+
+  const queueSharePayload = useCallback(
+    (payload: IncomingSharePayload | null): boolean => {
+      if (!payload) return false;
+      if (payload.error) {
+        discardShareBatch(payload);
+        Alert.alert('Cannot open file', payload.error);
+        return false;
+      }
+      const items = normalizeShareItems(payload);
+      if (items.length === 0) {
+        discardShareBatch(payload);
+        return false;
+      }
+      setPendingShareQueue((prev) => [...prev, payload]);
+      return true;
+    },
+    [],
+  );
+
+  const activePendingShare = pendingShareQueue[0] ?? null;
 
   const handleConfirmImportFolder = useCallback(
     async (targetFolderId: string | null) => {
-      if (!pendingShare || processingShareRef.current) return;
-      const payloadToImport = pendingShare;
-      setPendingShare(null);
+      const payloadToImport = pendingShareQueue[0];
+      if (!payloadToImport || processingShareRef.current) return;
+      setPendingShareQueue((prev) => prev.slice(1));
       processingShareRef.current = true;
       try {
-        const imported = await handleIncomingShareBatch(
-          getDB(),
-          payloadToImport,
-          targetFolderId,
-        );
+        const { items: imported, partialErrors } =
+          await handleIncomingShareBatchDetailed(
+            getDB(),
+            payloadToImport,
+            targetFolderId,
+          );
+        if (partialErrors.length > 0) {
+          Alert.alert('Some files skipped', partialErrors.join('\n'));
+        }
         if (imported.length === 0) return;
 
-        await useFolderStore.getState().loadFolder(targetFolderId);
+        if (useFolderStore.getState().currentFolderId === targetFolderId) {
+          await useFolderStore.getState().loadFolder(targetFolderId);
+        }
 
         if (imported.length === 1) {
           const single = imported[0];
@@ -93,7 +144,7 @@ export default function RootLayout() {
         processingShareRef.current = false;
       }
     },
-    [pendingShare, router],
+    [pendingShareQueue, router],
   );
 
   useEffect(() => {
@@ -101,25 +152,11 @@ export default function RootLayout() {
 
     let active = true;
 
-    const checkPendingNativeOrLink = async () => {
-      const nativeShare = await consumeNativePendingShare();
-      if (!active) return;
-      if (nativeShare) {
-        queueSharePayload(nativeShare);
-        return;
-      }
-      const initialUrl = await Linking.getInitialURL();
-      if (!active) return;
-      if (initialUrl && isFileShareUrl(initialUrl)) {
-        queueSharePayload({ uri: initialUrl });
-      }
-    };
-
-    void checkPendingNativeOrLink();
-
+    const nativeMod = (NativeModules as Record<string, unknown>)
+      .MindBoxShareIntent;
     const nativeSub =
-      Platform.OS === 'android'
-        ? DeviceEventEmitter.addListener(
+      Platform.OS !== 'web' && nativeMod
+        ? new NativeEventEmitter(nativeMod as never).addListener(
             'MindBoxShareReceived',
             (payload: IncomingSharePayload) => {
               queueSharePayload(payload);
@@ -133,13 +170,44 @@ export default function RootLayout() {
       }
     });
 
+    const drainNativeShares = async (): Promise<boolean> => {
+      let handledAny = false;
+      try {
+        while (active) {
+          const nativeShare = await consumeNativePendingShare();
+          if (!active || !nativeShare) break;
+          const queued = queueSharePayload(nativeShare);
+          if (queued || nativeShare.error) {
+            handledAny = true;
+          }
+        }
+      } catch {
+        // Ignore transient native share bridge errors
+      }
+      return handledAny;
+    };
+
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && Platform.OS === 'android') {
-        void consumeNativePendingShare().then((payload) => {
-          if (payload) queueSharePayload(payload);
-        });
+        void drainNativeShares();
       }
     });
+
+    const checkPendingNativeOrLink = async () => {
+      const handledNative = await drainNativeShares();
+      if (!active) return;
+      try {
+        const initialUrl = await Linking.getInitialURL();
+        if (!active) return;
+        if (!handledNative && initialUrl && isFileShareUrl(initialUrl)) {
+          queueSharePayload({ uri: initialUrl });
+        }
+      } catch {
+        // Ignore Linking errors on startup
+      }
+    };
+
+    void checkPendingNativeOrLink();
 
     return () => {
       active = false;
@@ -148,6 +216,28 @@ export default function RootLayout() {
       appStateSub.remove();
     };
   }, [dbReady, loaded, queueSharePayload]);
+
+  if (dbError) {
+    return (
+      <SafeAreaProvider>
+        <View style={styles.loading}>
+          <View style={styles.errorCard}>
+            <Text style={styles.errorTitle}>Unable to start MindBox</Text>
+            <Text style={styles.errorMessage}>{dbError}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => void initApp()}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Retry database initialization"
+            >
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaProvider>
+    );
+  }
 
   if (!dbReady || !loaded) {
     return (
@@ -160,10 +250,10 @@ export default function RootLayout() {
   }
 
   const activeTheme = getThemeByMode(theme);
-  const pendingItems = normalizeShareItems(pendingShare);
+  const pendingItems = normalizeShareItems(activePendingShare);
   const pendingTitle =
     pendingItems.length === 1
-      ? `Save "${pendingItems[0].fileName || 'shared item'}" to folder...`
+      ? `Save "${pendingItems[0].fileName || pendingItems[0].subject || 'shared item'}" to folder...`
       : `Save ${pendingItems.length} shared files to folder...`;
 
   return (
@@ -188,14 +278,16 @@ export default function RootLayout() {
         </Stack>
 
         <MovePicker
-          visible={pendingShare !== null && pendingItems.length > 0}
+          visible={activePendingShare !== null && pendingItems.length > 0}
           titleOverride={pendingTitle}
           confirmLabel="Save here"
-          excludeIds={[]}
+          excludeIds={EMPTY_EXCLUDE_IDS}
           onSelect={(folderId) => void handleConfirmImportFolder(folderId)}
           onCancel={() => {
-            discardShareBatch(pendingShare);
-            setPendingShare(null);
+            if (activePendingShare) {
+              discardShareBatch(activePendingShare);
+            }
+            setPendingShareQueue((prev) => prev.slice(1));
           }}
         />
       </ThemeProvider>
@@ -208,6 +300,45 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#1e1e1e',
+    backgroundColor: darkTheme.background,
+    padding: 24,
+  },
+  errorCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: darkTheme.surface,
+    borderColor: darkTheme.border,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: darkTheme.text,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  errorMessage: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: darkTheme.muted,
+    marginBottom: 18,
+    textAlign: 'center',
+  },
+  retryBtn: {
+    minWidth: 120,
+    minHeight: 46,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    backgroundColor: darkTheme.h2,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  retryText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#fff',
   },
 });

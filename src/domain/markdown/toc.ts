@@ -1,6 +1,11 @@
 import type { Note } from '../../data/types';
 import type { TocHeading } from '../../reader/bridge';
 import { renderNoteBody } from './render-markdown';
+import {
+  collectExplicitElementIds,
+  getHtmlTagAttr,
+  maskHtmlBlocks,
+} from './sanitize';
 
 export interface TocTreeNode {
   heading: TocHeading;
@@ -13,6 +18,17 @@ export interface NoteStats {
   headings: number;
 }
 
+const BLOCK_BOUNDARY_TAG_RE =
+  /<(?:br|hr)\b(?:"[^"]*"|'[^']*'|[^>"'])*>|<\/?(?:p|h[1-6]|li|tr|td|th|div|blockquote|pre|section|article|header|footer|aside|main|figure|figcaption|dt|dd|details|summary|caption)\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+
+const HTML_TAG_RE = /<\/?[A-Za-z!/?](?:"[^"]*"|'[^']*'|[^>"'])*>/g;
+
+const HEADING_RE =
+  /<h([1-3])((?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?)>([\s\S]*?)<\/h\1>/gi;
+
+const SINGLE_LINE_RAW_HTML_RE =
+  /<!--[\s\S]*?-->|<(style|svg|pre|script|template)\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/\1>/gi;
+
 function decodeBasicEntities(text: string): string {
   return text
     .replace(/&amp;/g, '&')
@@ -23,33 +39,66 @@ function decodeBasicEntities(text: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
-export function stripBodyTags(html: string): string {
-  const withoutStyleAndSvg = html
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<svg\b[\s\S]*?<\/svg>/gi, ' ');
-  return decodeBasicEntities(withoutStyleAndSvg.replace(/<[^>]+>/g, '')).trim();
+function stripNonTextBlocks(html: string): string {
+  const { masked, blocks } = maskHtmlBlocks(html, { includeCode: false });
+  if (blocks.length === 0) return masked;
+  return masked.replace(/\uE002MBXBLK\d+\uE003/g, ' ');
 }
 
 /**
- * Extracts h1-h3 headings from rendered body HTML for the Table of Contents (FR-40).
+ * Strips HTML tags and non-text blocks (<style>, <svg>, <script>, <template>, comments)
+ * while preserving inline adjacency to mirror DOM Text node concatenation (for highlight matching).
+ */
+export function stripBodyTags(html: string): string {
+  const withoutProtected = stripNonTextBlocks(html);
+  return decodeBasicEntities(withoutProtected.replace(HTML_TAG_RE, '')).trim();
+}
+
+/**
+ * Extracts readable plain text from HTML by separating block/cell/line-break boundaries
+ * with spaces so adjacent elements like `<p>First.</p><p>Second.</p>` become `"First. Second."`.
+ */
+export function extractReadablePlainText(html: string): string {
+  const withoutProtected = stripNonTextBlocks(html);
+  const spaced = withoutProtected.replace(BLOCK_BOUNDARY_TAG_RE, ' ');
+  return decodeBasicEntities(spaced.replace(HTML_TAG_RE, ''))
+    .replace(/[ \t\r\n\u00a0]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extracts h1-h3 headings from rendered or raw body HTML for the Table of Contents (FR-40),
+ * ignoring protected blocks (<style>, <svg>, <pre>, <code>, <script>, <template>, comments)
+ * and avoiding `h-N` ID collisions with any existing explicit `id` attributes.
  */
 export function extractTocFromHtml(html: string): TocHeading[] {
+  const { masked } = maskHtmlBlocks(html);
+  const usedIds = collectExplicitElementIds(masked);
   const headings: TocHeading[] = [];
-  const headingRe = /<h([1-3])([^>]*)>([\s\S]*?)<\/h\1>/gi;
 
+  HEADING_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   let fallbackIndex = 0;
 
-  while ((match = headingRe.exec(html)) !== null) {
+  while ((match = HEADING_RE.exec(masked)) !== null) {
     const level = parseInt(match[1], 10) as 1 | 2 | 3;
     const attrs = match[2] ?? '';
     const inner = match[3] ?? '';
+
+    const explicitId = getHtmlTagAttr(attrs, 'id');
+    let id: string;
+    if (explicitId) {
+      id = explicitId;
+    } else {
+      while (usedIds.has(`h-${fallbackIndex}`)) {
+        fallbackIndex++;
+      }
+      id = `h-${fallbackIndex++}`;
+      usedIds.add(id);
+    }
+
     const text = stripBodyTags(inner);
     if (!text) continue;
-
-    const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
-    const id = idMatch ? idMatch[1] : `h-${fallbackIndex}`;
-    fallbackIndex++;
 
     headings.push({ id, level, text });
   }
@@ -88,14 +137,15 @@ export function buildTocTree(headings: TocHeading[]): TocTreeNode[] {
 
 /**
  * Computes word count, estimated read time, and heading count from already-rendered body HTML
- * (avoids running sanitize/Markdown parsing twice).
+ * (avoids running sanitize/Markdown parsing twice, and can reuse precomputed readable text).
  */
 export function computeNoteStatsFromHtml(
   bodyHtml: string,
   headingsCount?: number,
+  precomputedReadableText?: string,
 ): NoteStats {
   const headings = headingsCount ?? extractTocFromHtml(bodyHtml).length;
-  const plain = stripBodyTags(bodyHtml);
+  const plain = precomputedReadableText ?? extractReadablePlainText(bodyHtml);
   if (!plain) return { words: 0, minutes: 0, headings };
   let words = 0;
   let inWord = false;
@@ -124,6 +174,113 @@ export function computeNoteStats(
   return computeNoteStatsFromHtml(bodyHtml);
 }
 
+function findHeadingOffsetById(
+  html: string,
+  level: 1 | 2 | 3,
+  targetId: string,
+): number {
+  const re = new RegExp(
+    `<h${level}((?:\\s(?:"[^"]*"|'[^']*'|[^>"'])*)?)>`,
+    'gi',
+  );
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    if (getHtmlTagAttr(m[1] ?? '', 'id') === targetId) {
+      return m.index;
+    }
+  }
+  return -1;
+}
+
+function findUnclosedRawBlockCloseRe(lineWithoutSingleBlocks: string): RegExp | null {
+  const m = lineWithoutSingleBlocks.match(
+    /<!--|<(style|svg|pre|script|template)(?:\s(?:"[^"]*"|'[^']*'|[^>"'])*>|>)/i,
+  );
+  if (!m) return null;
+  if (m[0] === '<!--') return /-->/;
+  return new RegExp(`</${m[1].toLowerCase()}\\s*>`, 'i');
+}
+
+function findMarkdownHeadingPositions(
+  content: string,
+): Array<{ lineIdx: number; level: number }> {
+  const lines = content.split('\n');
+  const headingPositions: Array<{ lineIdx: number; level: number }> = [];
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+  let rawCloseRe: RegExp | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i].replace(/\r$/, '');
+
+    if (rawCloseRe) {
+      if (rawCloseRe.test(rawLine)) {
+        rawCloseRe = null;
+      }
+      continue;
+    }
+
+    if (fenceChar) {
+      const closeMatch = rawLine.match(/^\s{0,3}(`+|~+)\s*$/);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    const fenceMatch = rawLine.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (
+      fenceMatch &&
+      !(fenceMatch[1][0] === '`' && fenceMatch[2].includes('`'))
+    ) {
+      fenceChar = fenceMatch[1][0] as '`' | '~';
+      fenceLen = fenceMatch[1].length;
+      continue;
+    }
+
+    const lineWithoutSingle = rawLine.replace(SINGLE_LINE_RAW_HTML_RE, ' ');
+    const nextRawClose = findUnclosedRawBlockCloseRe(lineWithoutSingle);
+    if (
+      nextRawClose &&
+      /^\s*(?:<!--|<(?:style|svg|pre|script|template)(?:\s|>|$))/i.test(
+        lineWithoutSingle,
+      )
+    ) {
+      rawCloseRe = nextRawClose;
+      continue;
+    }
+
+    const atxMatch = lineWithoutSingle.match(/^\s{0,3}(#{1,3})\s+(.+)$/);
+    if (atxMatch) {
+      const cleanedText = atxMatch[2].replace(/\s+#+\s*$/, '');
+      if (stripBodyTags(cleanedText)) {
+        headingPositions.push({ lineIdx: i, level: atxMatch[1].length });
+      }
+    } else {
+      const htmlHeadingMatch = lineWithoutSingle.match(
+        /^\s*<h([1-3])(?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?>([\s\S]*?)<\/h\1>\s*$/i,
+      );
+      if (htmlHeadingMatch && stripBodyTags(htmlHeadingMatch[2])) {
+        headingPositions.push({
+          lineIdx: i,
+          level: parseInt(htmlHeadingMatch[1], 10),
+        });
+      }
+    }
+
+    if (nextRawClose) {
+      rawCloseRe = nextRawClose;
+    }
+  }
+
+  return headingPositions;
+}
+
 /**
  * Extracts a heading's section as Markdown (or cleaned text for HTML notes) for Copy Section.
  */
@@ -138,24 +295,13 @@ export function extractSectionMarkdown(
 
   if (note.format === 'markdown') {
     const lines = note.content.split('\n');
-    const headingPositions: Array<{ lineIdx: number; level: number }> = [];
-    let inFence = false;
+    const headingPositions = findMarkdownHeadingPositions(note.content);
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (/^\s*```/.test(line)) {
-        inFence = !inFence;
-        continue;
-      }
-      if (inFence) continue;
-      const m = line.match(/^(#{1,3})\s+(.+)$/);
-      if (m) {
-        headingPositions.push({ lineIdx: i, level: m[1].length });
-      }
-    }
-
-    const pos = headingPositions[targetIndex];
-    if (pos) {
+    if (
+      headingPositions.length === headings.length &&
+      headingPositions[targetIndex]
+    ) {
+      const pos = headingPositions[targetIndex];
       let endLine = lines.length;
       for (let j = targetIndex + 1; j < headingPositions.length; j++) {
         if (headingPositions[j].level <= pos.level) {
@@ -169,30 +315,30 @@ export function extractSectionMarkdown(
 
   // Fallback for HTML notes or unmatched Markdown headings
   const bodyHtml = renderNoteBody(note);
-  const tagPattern = new RegExp(
-    `<h${target.level}[^>]*id=["']${target.id}["'][^>]*>`,
-    'i',
-  );
-  const startMatch = tagPattern.exec(bodyHtml);
-  if (!startMatch) return target.text;
+  const startOffset = findHeadingOffsetById(bodyHtml, target.level, target.id);
+  if (startOffset === -1) return target.text;
 
-  const rest = bodyHtml.slice(startMatch.index);
+  const rest = bodyHtml.slice(startOffset);
   let endOffset = rest.length;
 
   for (let j = targetIndex + 1; j < headings.length; j++) {
     if (headings[j].level <= target.level) {
-      const nextPattern = new RegExp(
-        `<h${headings[j].level}[^>]*id=["']${headings[j].id}["'][^>]*>`,
-        'i',
+      const nextOffset = findHeadingOffsetById(
+        rest,
+        headings[j].level,
+        headings[j].id,
       );
-      const nextMatch = nextPattern.exec(rest);
-      if (nextMatch && nextMatch.index > 0) {
-        endOffset = nextMatch.index;
+      if (nextOffset > 0) {
+        endOffset = nextOffset;
       }
       break;
     }
   }
 
   const slice = rest.slice(0, endOffset);
-  return stripBodyTags(slice.replace(/<\/(p|li|h[1-6]|tr|div|blockquote)>/gi, '\n'));
+  return stripBodyTags(
+    slice
+      .replace(/<\/(p|li|h[1-6]|tr|div|blockquote|pre)>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n'),
+  );
 }

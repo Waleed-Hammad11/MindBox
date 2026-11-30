@@ -131,11 +131,13 @@ export function ItemList({
               <TouchableOpacity
                 key={tab.id}
                 onPress={() => setFilter(tab.id)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
                 style={[
                   styles.filterChip,
                   {
-                    backgroundColor: active ? theme.h2 : theme.panel3,
-                    borderColor: active ? theme.h2 : theme.border,
+                    backgroundColor: active ? theme.accent : theme.panel3,
+                    borderColor: active ? theme.accent : theme.border,
                   },
                 ]}
                 activeOpacity={0.75}
@@ -143,7 +145,7 @@ export function ItemList({
                 <Text
                   style={[
                     styles.filterChipText,
-                    { color: active ? '#fff' : theme.text },
+                    { color: active ? theme.onAccent : theme.text },
                   ]}
                 >
                   {tab.label}
@@ -218,8 +220,10 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 999,
     borderWidth: 1,
   },

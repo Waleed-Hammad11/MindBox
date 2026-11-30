@@ -201,7 +201,13 @@ export function FormattedComment({ comment }: FormattedCommentProps) {
                       textAlign: dir === 'rtl' ? 'right' : 'left',
                       writingDirection: dir,
                     },
-                    quote && [styles.quoteLine, { borderColor: theme.h2 }],
+                    quote && [
+                      styles.quoteLine,
+                      {
+                        borderStartColor: theme.accent,
+                        direction: dir,
+                      },
+                    ],
                   ]}
                 >
                   <InlineFormattedText text={lineText} />
@@ -247,8 +253,8 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   quoteLine: {
-    borderLeftWidth: 2,
-    paddingLeft: 8,
+    borderStartWidth: 2,
+    paddingStart: 8,
     fontStyle: 'italic',
   },
   codeBox: {

@@ -3,13 +3,18 @@ import {
   renderNoteBody,
   renderCommentToHtml,
   extractTocFromHtml,
-  computeNoteStatsFromHtml,
+  extractReadablePlainText,
   stripBodyTags,
   type NoteStats,
 } from '../domain/markdown';
 import type { Theme } from '../theme';
 import type { TocHeading } from './bridge';
-import { buildReaderScript } from './reader-script';
+import {
+  buildCollectHeadingsScript,
+  buildPostToAppScript,
+  buildReaderScript,
+  safeJsonForScript,
+} from './reader-script';
 
 export type HtmlViewerMode = 'reader' | 'interactive';
 
@@ -19,8 +24,10 @@ export interface RenderNoteOptions {
   initialScrollRatio?: number;
   includeScript?: boolean;
   includeHeaderStats?: boolean;
+  suppressDuplicateTitle?: boolean;
   highlights?: Highlight[];
   htmlMode?: HtmlViewerMode;
+  renderId?: string;
 }
 
 export interface PreparedRenderedNote {
@@ -29,6 +36,26 @@ export interface PreparedRenderedNote {
   headings: TocHeading[];
   plainText: string;
   stats: NoteStats;
+}
+
+export type HtmlSegmentKind =
+  | 'text'
+  | 'comment'
+  | 'doctype'
+  | 'script'
+  | 'style'
+  | 'tag';
+
+export interface HtmlTopLevelSegment {
+  kind: HtmlSegmentKind;
+  start: number;
+  end: number;
+  raw: string;
+  tagName?: string;
+  isClosing?: boolean;
+  selfClosing?: boolean;
+  openTagEnd?: number;
+  closeTagStart?: number;
 }
 
 export function themeToCssVars(theme: Theme): Record<string, string> {
@@ -41,7 +68,12 @@ export function themeToCssVars(theme: Theme): Record<string, string> {
     '--h2': theme.h2,
     '--h3': theme.h3,
     '--h4': theme.h4,
+    '--accent': theme.accent,
+    '--on-accent': theme.onAccent,
+    '--accent-soft': theme.accentSoft,
+    '--alt-row': theme.alternateRow,
     '--border': theme.border,
+    '--border-strong': theme.borderStrong,
     '--panel': theme.panel,
     '--panel2': theme.panel2,
     '--panel3': theme.panel3,
@@ -64,56 +96,389 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function stripExternalNetworkLoaders(rawHtml: string): string {
-  return rawHtml
-    .replace(
-      /<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi,
-      '',
-    )
-    .replace(
-      /<script\b[^>]*\bsrc\s*=\s*["']?(?:https?:|\/\/)[^>]*>[\s\S]*?<\/script>/gi,
-      '',
-    )
-    .replace(
-      /<link\b[^>]*\bhref\s*=\s*["']?(?:https?:|\/\/)[^>]*>/gi,
-      '',
-    )
-    .replace(
-      /<iframe\b[^>]*\bsrc\s*=\s*["']?(?:https?:|\/\/)[^>]*>[\s\S]*?<\/iframe>/gi,
-      '',
-    )
-    .replace(
-      /<img\b([^>]*?)\bsrc\s*=\s*["']?(?:https?:|\/\/)[^"'\s>]*["']?([^>]*)>/gi,
-      '',
-    );
+function decodeBasicEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
 }
 
-function buildInteractiveBridgeScript(initialScrollRatio = 0): string {
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isTagNameChar(code: number): boolean {
+  return (
+    isAsciiAlpha(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 || // '-'
+    code === 58 // ':'
+  );
+}
+
+function findHtmlTagEnd(html: string, start: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = start + 1; i < html.length; i++) {
+    const ch = html[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return html.length - 1;
+}
+
+function findRawTextCloseTag(
+  html: string,
+  from: number,
+  tagName: 'script' | 'style',
+): { closeTagStart: number; closeTagEnd: number } | null {
+  const closeRe =
+    tagName === 'script'
+      ? /<\/script(?=[\s/>])/gi
+      : /<\/style(?=[\s/>])/gi;
+  closeRe.lastIndex = from;
+  const match = closeRe.exec(html);
+  if (!match) return null;
+  const closeGt = html.indexOf('>', match.index + 2 + tagName.length);
+  return {
+    closeTagStart: match.index,
+    closeTagEnd: closeGt !== -1 ? closeGt : html.length - 1,
+  };
+}
+
+/**
+ * Lightweight HTML5-compliant top-level segment scanner.
+ * Recognizes comments, declarations, <script>...</script>, <style>...</style>, and HTML tags
+ * without matching tags or quotes inside <script>, <style>, or <!--...--> comments.
+ */
+export function scanHtmlTopLevel(html: string): HtmlTopLevelSegment[] {
+  const segments: HtmlTopLevelSegment[] = [];
+  let textStart = 0;
+  let i = 0;
+
+  const flushText = (end: number) => {
+    if (end > textStart) {
+      segments.push({
+        kind: 'text',
+        start: textStart,
+        end,
+        raw: html.slice(textStart, end),
+      });
+    }
+  };
+
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+
+    if (html.startsWith('<!--', lt)) {
+      flushText(lt);
+      const closeIdx = html.indexOf('-->', lt + 4);
+      const end = closeIdx !== -1 ? closeIdx + 3 : html.length;
+      segments.push({
+        kind: 'comment',
+        start: lt,
+        end,
+        raw: html.slice(lt, end),
+      });
+      i = end;
+      textStart = end;
+      continue;
+    }
+
+    const nextChar = html[lt + 1];
+    if (nextChar === '!' || nextChar === '?') {
+      flushText(lt);
+      const tagEnd = findHtmlTagEnd(html, lt);
+      const end = Math.min(html.length, tagEnd + 1);
+      segments.push({
+        kind: 'doctype',
+        start: lt,
+        end,
+        raw: html.slice(lt, end),
+      });
+      i = end;
+      textStart = end;
+      continue;
+    }
+
+    const isClosing = nextChar === '/';
+    const nameStart = isClosing ? lt + 2 : lt + 1;
+    if (
+      nameStart >= html.length ||
+      !isAsciiAlpha(html.charCodeAt(nameStart))
+    ) {
+      i = lt + 1;
+      continue;
+    }
+
+    let nameEnd = nameStart + 1;
+    while (nameEnd < html.length && isTagNameChar(html.charCodeAt(nameEnd))) {
+      nameEnd++;
+    }
+    const tagName = html.slice(nameStart, nameEnd).toLowerCase();
+    const tagEnd = findHtmlTagEnd(html, lt);
+    const openEnd = Math.min(html.length, tagEnd + 1);
+    const rawTag = html.slice(lt, openEnd);
+    const selfClosing =
+      !isClosing &&
+      rawTag.length >= 2 &&
+      rawTag.endsWith('>') &&
+      rawTag.slice(0, -1).trimEnd().endsWith('/');
+
+    flushText(lt);
+
+    if (!isClosing && (tagName === 'script' || tagName === 'style')) {
+      if (selfClosing) {
+        segments.push({
+          kind: tagName,
+          start: lt,
+          end: openEnd,
+          raw: rawTag,
+          tagName,
+          isClosing: false,
+          selfClosing: true,
+          openTagEnd: openEnd,
+          closeTagStart: openEnd,
+        });
+        i = openEnd;
+        textStart = openEnd;
+      } else {
+        const closeInfo = findRawTextCloseTag(html, openEnd, tagName);
+        const end = closeInfo
+          ? Math.min(html.length, closeInfo.closeTagEnd + 1)
+          : html.length;
+        segments.push({
+          kind: tagName,
+          start: lt,
+          end,
+          raw: html.slice(lt, end),
+          tagName,
+          isClosing: false,
+          selfClosing: false,
+          openTagEnd: openEnd,
+          closeTagStart: closeInfo ? closeInfo.closeTagStart : html.length,
+        });
+        i = end;
+        textStart = end;
+      }
+      continue;
+    }
+
+    segments.push({
+      kind: 'tag',
+      start: lt,
+      end: openEnd,
+      raw: rawTag,
+      tagName,
+      isClosing,
+      selfClosing,
+    });
+    i = openEnd;
+    textStart = openEnd;
+  }
+
+  flushText(html.length);
+  return segments;
+}
+
+function getHtmlAttribute(rawTag: string, attrName: string): string | null {
+  const target = attrName.toLowerCase();
+  let pos = 1;
+  if (rawTag[pos] === '/') pos++;
+  while (pos < rawTag.length && isTagNameChar(rawTag.charCodeAt(pos))) {
+    pos++;
+  }
+
+  while (pos < rawTag.length) {
+    while (pos < rawTag.length && /\s/.test(rawTag[pos])) pos++;
+    if (
+      pos >= rawTag.length ||
+      rawTag[pos] === '>' ||
+      (rawTag[pos] === '/' && rawTag[pos + 1] === '>')
+    ) {
+      break;
+    }
+
+    const nameStart = pos;
+    while (pos < rawTag.length && !/[\s=/>]/.test(rawTag[pos])) {
+      pos++;
+    }
+    const name = rawTag.slice(nameStart, pos).toLowerCase();
+    if (!name) {
+      pos++;
+      continue;
+    }
+
+    while (pos < rawTag.length && /\s/.test(rawTag[pos])) pos++;
+    let value = '';
+    if (rawTag[pos] === '=') {
+      pos++;
+      while (pos < rawTag.length && /\s/.test(rawTag[pos])) pos++;
+      const quote = rawTag[pos];
+      if (quote === '"' || quote === "'") {
+        pos++;
+        const valStart = pos;
+        while (pos < rawTag.length && rawTag[pos] !== quote) pos++;
+        value = rawTag.slice(valStart, pos);
+        if (rawTag[pos] === quote) pos++;
+      } else {
+        const valStart = pos;
+        while (pos < rawTag.length && !/[\s>]/.test(rawTag[pos])) pos++;
+        value = rawTag.slice(valStart, pos);
+      }
+    }
+
+    if (name === target) {
+      return value;
+    }
+  }
+
+  return null;
+}
+
+function isRemoteLoaderUrl(url: string): boolean {
+  const trimmed = url.trim().toLowerCase();
+  return (
+    trimmed.startsWith('https:') ||
+    trimmed.startsWith('http:') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('javascript:')
+  );
+}
+
+function isMindboxBridgeScript(seg: HtmlTopLevelSegment): boolean {
+  if (seg.kind !== 'script') return false;
+  const openTag = seg.raw.slice(0, (seg.openTagEnd ?? seg.end) - seg.start);
+  if (
+    getHtmlAttribute(openTag, 'id') === 'mindbox-reader-script' ||
+    getHtmlAttribute(openTag, 'data-mindbox-reader') === '1'
+  ) {
+    return true;
+  }
+  const bodyStart = (seg.openTagEnd ?? seg.end) - seg.start;
+  const bodyEnd = (seg.closeTagStart ?? seg.end) - seg.start;
+  const body = seg.raw.slice(bodyStart, bodyEnd);
+  return body.includes('window.__mindboxReceiveMessage');
+}
+
+function stripSegments(
+  segments: HtmlTopLevelSegment[],
+  options: { stripMindboxBridge: boolean },
+): string {
+  const parts: string[] = [];
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (
+      seg.kind === 'text' ||
+      seg.kind === 'comment' ||
+      seg.kind === 'doctype' ||
+      seg.kind === 'style'
+    ) {
+      parts.push(seg.raw);
+      continue;
+    }
+
+    if (seg.kind === 'script') {
+      if (options.stripMindboxBridge && isMindboxBridgeScript(seg)) {
+        continue;
+      }
+      const openTag = seg.raw.slice(
+        0,
+        (seg.openTagEnd ?? seg.end) - seg.start,
+      );
+      const src = getHtmlAttribute(openTag, 'src');
+      if (src !== null && isRemoteLoaderUrl(src)) {
+        continue;
+      }
+      parts.push(seg.raw);
+      continue;
+    }
+
+    if (seg.kind === 'tag' && !seg.isClosing) {
+      if (seg.tagName === 'meta') {
+        const httpEquiv = getHtmlAttribute(seg.raw, 'http-equiv');
+        if (
+          httpEquiv &&
+          httpEquiv.trim().toLowerCase() === 'content-security-policy'
+        ) {
+          continue;
+        }
+      } else if (seg.tagName === 'link') {
+        const href = getHtmlAttribute(seg.raw, 'href');
+        if (href !== null && isRemoteLoaderUrl(href)) {
+          continue;
+        }
+      } else if (seg.tagName === 'img') {
+        const src = getHtmlAttribute(seg.raw, 'src');
+        if (src !== null && isRemoteLoaderUrl(src)) {
+          continue;
+        }
+      } else if (seg.tagName === 'iframe') {
+        const src = getHtmlAttribute(seg.raw, 'src');
+        if (src !== null && isRemoteLoaderUrl(src)) {
+          if (!seg.selfClosing) {
+            let depth = 1;
+            let closeIndex = -1;
+            for (let j = i + 1; j < segments.length; j++) {
+              const inner = segments[j];
+              if (inner.kind === 'tag' && inner.tagName === 'iframe') {
+                if (inner.isClosing) {
+                  depth--;
+                  if (depth === 0) {
+                    closeIndex = j;
+                    break;
+                  }
+                } else if (!inner.selfClosing) {
+                  depth++;
+                }
+              }
+            }
+            if (closeIndex !== -1) {
+              i = closeIndex;
+            }
+          }
+          continue;
+        }
+      }
+    }
+
+    parts.push(seg.raw);
+  }
+
+  return parts.join('');
+}
+
+/**
+ * Strips remote network loaders (CSP meta, remote script/link/iframe/img) ONLY from
+ * top-level HTML outside <style>, comments, and inline <script> bodies.
+ */
+export function stripExternalNetworkLoaders(rawHtml: string): string {
+  const segments = scanHtmlTopLevel(rawHtml);
+  return stripSegments(segments, { stripMindboxBridge: false });
+}
+
+function buildInteractiveBridgeScript(
+  initialScrollRatio = 0,
+  renderId?: string,
+): string {
   const safeRatio = Number.isFinite(initialScrollRatio)
     ? Math.max(0, Math.min(1, initialScrollRatio))
     : 0;
-  return `<script>
+  return `<script id="mindbox-reader-script" data-mindbox-reader="1">
 (function () {
-  function postToApp(msg) {
-    var payload = JSON.stringify(msg);
-    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(payload);
-    } else if (window.parent && window.parent !== window) {
-      window.parent.postMessage(payload, '*');
-    }
-  }
-  function collectHeadings() {
-    var nodes = document.querySelectorAll('h1, h2, h3');
-    var list = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      if (!el.id) el.id = 'h-' + i;
-      var level = parseInt(el.tagName.substring(1), 10);
-      var text = (el.textContent || '').trim();
-      if (text) list.push({ id: el.id, level: level, text: text });
-    }
-    return list;
-  }
+${buildPostToAppScript(renderId)}
+${buildCollectHeadingsScript('h1, h2, h3')}
   var lastProgress = -1;
   var lastTs = 0;
   function emitProgress(force) {
@@ -157,6 +522,12 @@ function buildInteractiveBridgeScript(initialScrollRatio = 0): string {
       document.documentElement.setAttribute('dir', msg.direction || 'auto');
     } else if (msg.type === 'SET_FONT_SIZE') {
       document.documentElement.style.fontSize = String(msg.percent || 100) + '%';
+    } else if (msg.type === 'RESTORE_SCROLL') {
+      var ratio = Number(msg.ratio || 0);
+      if (ratio > 0) {
+        var max = document.documentElement.scrollHeight - window.innerHeight;
+        if (max > 0) window.scrollTo(0, Math.round(max * ratio));
+      }
     }
   };
   window.addEventListener('message', function (ev) {
@@ -165,7 +536,10 @@ function buildInteractiveBridgeScript(initialScrollRatio = 0): string {
       window.__mindboxReceiveMessage(data);
     } catch (_) {}
   });
+  var initialized = false;
   function init() {
+    if (initialized) return;
+    initialized = true;
     postToApp({ type: 'TOC', headings: collectHeadings() });
     if (${safeRatio} > 0) {
       var max = document.documentElement.scrollHeight - window.innerHeight;
@@ -180,43 +554,243 @@ function buildInteractiveBridgeScript(initialScrollRatio = 0): string {
 </script>`;
 }
 
-/**
- * Renders a self-contained HTML file as a faithful offline Interactive HTML Viewer page
- * with strict network-blocking CSP (no remote scripts/images/connections allowed).
- */
-export function renderInteractiveHtmlDocument(
+interface TextEdit {
+  pos: number;
+  deleteLen: number;
+  insert: string;
+}
+
+function applyTextEdits(source: string, edits: TextEdit[]): string {
+  const sorted = [...edits].sort((a, b) => b.pos - a.pos);
+  let out = source;
+  for (const edit of sorted) {
+    out =
+      out.slice(0, edit.pos) +
+      edit.insert +
+      out.slice(edit.pos + edit.deleteLen);
+  }
+  return out;
+}
+
+function extractInteractiveTocFromSegments(
+  segments: HtmlTopLevelSegment[],
+): TocHeading[] {
+  const usedIds = new Set<string>();
+  const skipStack: string[] = [];
+
+  for (const seg of segments) {
+    if (seg.kind !== 'tag') continue;
+    if (
+      seg.tagName === 'svg' ||
+      seg.tagName === 'template' ||
+      seg.tagName === 'noscript'
+    ) {
+      if (seg.isClosing) {
+        if (skipStack[skipStack.length - 1] === seg.tagName) {
+          skipStack.pop();
+        }
+      } else if (!seg.selfClosing) {
+        skipStack.push(seg.tagName);
+      }
+      continue;
+    }
+    if (skipStack.length > 0 || seg.isClosing) continue;
+    const id = getHtmlAttribute(seg.raw, 'id');
+    if (id) usedIds.add(id);
+  }
+
+  const headings: TocHeading[] = [];
+  const activeSkip: string[] = [];
+  let nextFallback = 0;
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg.kind !== 'tag') continue;
+
+    if (
+      seg.tagName === 'svg' ||
+      seg.tagName === 'template' ||
+      seg.tagName === 'noscript'
+    ) {
+      if (seg.isClosing) {
+        if (activeSkip[activeSkip.length - 1] === seg.tagName) {
+          activeSkip.pop();
+        }
+      } else if (!seg.selfClosing) {
+        activeSkip.push(seg.tagName);
+      }
+      continue;
+    }
+
+    if (activeSkip.length > 0 || seg.isClosing) continue;
+
+    if (
+      seg.tagName === 'h1' ||
+      seg.tagName === 'h2' ||
+      seg.tagName === 'h3'
+    ) {
+      const level = parseInt(seg.tagName.slice(1), 10) as 1 | 2 | 3;
+      const innerParts: string[] = [];
+      const innerSkip: string[] = [];
+      let closeIdx = -1;
+      for (let j = i + 1; j < segments.length; j++) {
+        const inner = segments[j];
+        if (
+          inner.kind === 'tag' &&
+          inner.isClosing &&
+          inner.tagName === seg.tagName &&
+          innerSkip.length === 0
+        ) {
+          closeIdx = j;
+          break;
+        }
+        if (
+          inner.kind === 'tag' &&
+          (inner.tagName === 'svg' ||
+            inner.tagName === 'template' ||
+            inner.tagName === 'noscript')
+        ) {
+          if (inner.isClosing) {
+            if (innerSkip[innerSkip.length - 1] === inner.tagName) {
+              innerSkip.pop();
+            }
+          } else if (!inner.selfClosing) {
+            innerSkip.push(inner.tagName);
+          }
+          continue;
+        }
+        if (innerSkip.length === 0 && inner.kind === 'text') {
+          innerParts.push(inner.raw);
+        }
+      }
+      const text = decodeBasicEntities(innerParts.join('')).trim();
+      if (closeIdx !== -1) {
+        i = closeIdx;
+      }
+      if (!text) continue;
+
+      let id = getHtmlAttribute(seg.raw, 'id');
+      if (!id) {
+        while (usedIds.has(`h-${nextFallback}`)) {
+          nextFallback++;
+        }
+        id = `h-${nextFallback}`;
+        usedIds.add(id);
+        nextFallback++;
+      }
+      headings.push({ id, level, text });
+    }
+  }
+
+  return headings;
+}
+
+function buildInteractiveDocumentInternal(
   note: Pick<Note, 'title' | 'content'>,
-  options: Pick<RenderNoteOptions, 'initialScrollRatio' | 'includeScript'> = {},
-): string {
+  options: Pick<
+    RenderNoteOptions,
+    'initialScrollRatio' | 'includeScript' | 'renderId'
+  > = {},
+): { html: string; segments: HtmlTopLevelSegment[] } {
   const cspMeta =
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; font-src data:;" />';
-  const stripped = stripExternalNetworkLoaders(note.content || '');
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; font-src data:;" />';
+  const viewportMeta =
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />';
+
+  const rawSegments = scanHtmlTopLevel(note.content || '');
+  const stripped = stripSegments(rawSegments, { stripMindboxBridge: true });
+  const segments = scanHtmlTopLevel(stripped);
+
   const bridge =
     options.includeScript === false
       ? ''
-      : buildInteractiveBridgeScript(options.initialScrollRatio ?? 0);
-
-  if (/<html\b/i.test(stripped)) {
-    let out = /<head\b[^>]*>/i.test(stripped)
-      ? stripped.replace(/<head\b([^>]*)>/i, `<head$1>\n  ${cspMeta}`)
-      : stripped.replace(
-          /<html\b([^>]*)>/i,
-          `<html$1>\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  ${cspMeta}\n</head>`,
+      : buildInteractiveBridgeScript(
+          options.initialScrollRatio ?? 0,
+          options.renderId,
         );
-    if (bridge) {
-      out = /<\/body>/i.test(out)
-        ? out.replace(/<\/body>/i, `${bridge}\n</body>`)
-        : `${out}\n${bridge}`;
+
+  let firstHtmlOpen: HtmlTopLevelSegment | null = null;
+  let firstHeadOpen: HtmlTopLevelSegment | null = null;
+  let hasViewportMeta = false;
+  let lastBodyClose: HtmlTopLevelSegment | null = null;
+  let lastHtmlClose: HtmlTopLevelSegment | null = null;
+
+  for (const seg of segments) {
+    if (seg.kind !== 'tag') continue;
+    if (seg.tagName === 'html') {
+      if (!seg.isClosing && !firstHtmlOpen) firstHtmlOpen = seg;
+      if (seg.isClosing) lastHtmlClose = seg;
+    } else if (seg.tagName === 'head' && !seg.isClosing && !firstHeadOpen) {
+      firstHeadOpen = seg;
+    } else if (seg.tagName === 'meta' && !seg.isClosing) {
+      const metaName = getHtmlAttribute(seg.raw, 'name');
+      if (metaName && metaName.trim().toLowerCase() === 'viewport') {
+        hasViewportMeta = true;
+      }
+    } else if (seg.tagName === 'body' && seg.isClosing) {
+      lastBodyClose = seg;
     }
-    return out;
   }
 
-  return `<!DOCTYPE html>
+  const headInjection = hasViewportMeta
+    ? cspMeta
+    : `${viewportMeta}\n  ${cspMeta}`;
+
+  if (firstHtmlOpen) {
+    const edits: TextEdit[] = [];
+
+    if (firstHeadOpen) {
+      if (firstHeadOpen.selfClosing) {
+        edits.push({
+          pos: firstHeadOpen.start,
+          deleteLen: firstHeadOpen.end - firstHeadOpen.start,
+          insert: `<head>\n  <meta charset="utf-8" />\n  ${headInjection}\n</head>`,
+        });
+      } else {
+        edits.push({
+          pos: firstHeadOpen.end,
+          deleteLen: 0,
+          insert: `\n  ${headInjection}`,
+        });
+      }
+    } else {
+      edits.push({
+        pos: firstHtmlOpen.end,
+        deleteLen: 0,
+        insert: `\n<head>\n  <meta charset="utf-8" />\n  ${headInjection}\n</head>`,
+      });
+    }
+
+    if (bridge) {
+      if (lastBodyClose) {
+        edits.push({
+          pos: lastBodyClose.start,
+          deleteLen: 0,
+          insert: `\n${bridge}\n`,
+        });
+      } else if (lastHtmlClose) {
+        edits.push({
+          pos: lastHtmlClose.start,
+          deleteLen: 0,
+          insert: `\n${bridge}\n`,
+        });
+      } else {
+        edits.push({
+          pos: stripped.length,
+          deleteLen: 0,
+          insert: `\n${bridge}`,
+        });
+      }
+    }
+
+    return { html: applyTextEdits(stripped, edits), segments };
+  }
+
+  const html = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  ${cspMeta}
+  ${headInjection}
   <title>${escapeHtml(note.title || 'HTML Note')}</title>
 </head>
 <body>
@@ -224,6 +798,81 @@ ${stripped}
 ${bridge}
 </body>
 </html>`;
+  return { html, segments };
+}
+
+/**
+ * Renders a self-contained HTML file as a faithful offline Interactive HTML Viewer page
+ * with strict network-blocking CSP (no remote scripts/images/connections allowed).
+ */
+export function renderInteractiveHtmlDocument(
+  note: Pick<Note, 'title' | 'content'>,
+  options: Pick<
+    RenderNoteOptions,
+    'initialScrollRatio' | 'includeScript' | 'renderId'
+  > = {},
+): string {
+  return buildInteractiveDocumentInternal(note, options).html;
+}
+
+const DIRECTION_BLOCK_TAGS = new Set([
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'li',
+  'blockquote',
+  'th',
+  'td',
+  'table',
+]);
+
+function applyExplicitDirectionToBodyHtml(
+  bodyHtml: string,
+  direction: 'ltr' | 'rtl',
+): string {
+  const segments = scanHtmlTopLevel(bodyHtml);
+  const parts: string[] = [];
+
+  for (const seg of segments) {
+    if (
+      seg.kind === 'tag' &&
+      !seg.isClosing &&
+      seg.tagName &&
+      DIRECTION_BLOCK_TAGS.has(seg.tagName)
+    ) {
+      parts.push(seg.raw.replace(/\bdir=["']auto["']/i, `dir="${direction}"`));
+    } else {
+      parts.push(seg.raw);
+    }
+  }
+
+  return parts.join('');
+}
+
+function computeStatsFromPlainText(
+  plain: string,
+  headings: number,
+): NoteStats {
+  if (!plain) return { words: 0, minutes: 0, headings };
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < plain.length; i++) {
+    const code = plain.charCodeAt(i);
+    const isSpace =
+      code === 32 || code === 10 || code === 13 || code === 9 || code === 160;
+    if (isSpace) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  const minutes = words === 0 ? 0 : Math.max(1, Math.ceil(words / 200));
+  return { words, minutes, headings };
 }
 
 /**
@@ -236,41 +885,48 @@ export function prepareRenderedNoteHtml(
   options: RenderNoteOptions = {},
 ): PreparedRenderedNote {
   if (note.format === 'html' && options.htmlMode === 'interactive') {
-    const html = renderInteractiveHtmlDocument(note, options);
-    const headings = extractTocFromHtml(note.content || '');
-    const plainText = stripBodyTags(note.content || '');
-    const stats = computeNoteStatsFromHtml(note.content || '', headings.length);
-    return { html, bodyHtml: note.content || '', headings, plainText, stats };
+    const { html, segments } = buildInteractiveDocumentInternal(note, options);
+    const headings = extractInteractiveTocFromSegments(segments);
+    return {
+      html,
+      bodyHtml: note.content || '',
+      headings,
+      plainText: '',
+      stats: { words: 0, minutes: 0, headings: headings.length },
+    };
   }
 
   const fontSize = options.fontSize ?? 100;
   const direction = options.direction ?? 'auto';
   const includeScript = options.includeScript ?? true;
   const includeHeaderStats = options.includeHeaderStats ?? true;
+  const suppressDuplicateTitle = options.suppressDuplicateTitle ?? false;
   const initialScrollRatio = options.initialScrollRatio ?? 0;
 
   const vars = themeToCssVars(theme);
   const rootVarsCss = Object.entries(vars)
-    .map(([k, v]) => `  ${k}: ${v};`)
+    .map(([k, v]) => `      ${k}: ${v};`)
     .join('\n');
 
-  const bodyHtml = renderNoteBody(note);
+  const rawBodyHtml = renderNoteBody(note);
+  const bodyHtml =
+    direction === 'rtl' || direction === 'ltr'
+      ? applyExplicitDirectionToBodyHtml(rawBodyHtml, direction)
+      : rawBodyHtml;
   const headings = extractTocFromHtml(bodyHtml);
   const plainText = stripBodyTags(bodyHtml);
-  const stats = computeNoteStatsFromHtml(bodyHtml, headings.length);
+  const readableText = extractReadablePlainText(bodyHtml);
+  const stats = computeStatsFromPlainText(readableText, headings.length);
 
   const enrichedHighlights = (options.highlights ?? []).map((h) => ({
     ...h,
     renderedCommentHtml:
       h.comment && h.comment.trim() ? renderCommentToHtml(h.comment) : '',
   }));
-  const highlightsJson = JSON.stringify(enrichedHighlights).replace(
-    /<\//g,
-    '<\\/',
-  );
+  const highlightsJson = safeJsonForScript(enrichedHighlights);
 
   const quickChipsHtml =
-    includeHeaderStats && headings.length > 0
+    !suppressDuplicateTitle && includeHeaderStats && headings.length > 0
       ? `<div class="quick-chips">${headings
           .slice(0, 6)
           .map(
@@ -285,8 +941,23 @@ export function prepareRenderedNoteHtml(
       ? `<div class="page-stats"><span>${stats.words} words</span><span>·</span><span>${stats.minutes} min read</span><span>·</span><span>${stats.headings} section${stats.headings === 1 ? '' : 's'}</span><span class="fmt-pill">${note.format.toUpperCase()}</span></div>`
       : '';
 
+  const titleDir =
+    direction === 'rtl' || direction === 'ltr' ? direction : 'auto';
+  const titleHtml = suppressDuplicateTitle
+    ? ''
+    : `<h1 class="note-title" dir="${titleDir}">${escapeHtml(note.title || 'Untitled')}</h1>`;
+
+  const headerParts = [titleHtml, statsHtml, quickChipsHtml]
+    .filter(Boolean)
+    .join('\n      ');
+  const docHeaderHtml = headerParts
+    ? `<div class="doc-header">\n      ${headerParts}\n    </div>`
+    : '';
+
   const dirAttr =
-    direction === 'rtl' || direction === 'ltr' ? ` dir="${direction}"` : ' dir="auto"';
+    direction === 'rtl' || direction === 'ltr'
+      ? ` dir="${direction}"`
+      : ' dir="auto"';
 
   const html = `<!DOCTYPE html>
 <html${dirAttr}>
@@ -296,6 +967,7 @@ export function prepareRenderedNoteHtml(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
   <style>
     :root {
+      color-scheme: ${theme.isDark ? 'dark' : 'light'};
 ${rootVarsCss}
       --font-scale: ${fontSize / 100};
     }
@@ -307,27 +979,28 @@ ${rootVarsCss}
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", Tahoma, Arial, sans-serif;
       font-size: calc(17px * var(--font-scale));
-      line-height: 1.85;
+      line-height: 1.68;
       overflow-x: hidden;
       -webkit-text-size-adjust: 100%;
     }
+    [dir="rtl"], :lang(ar) {
+      line-height: 1.82;
+    }
     main {
-      max-width: 880px;
+      max-width: 72ch;
       margin: 0 auto;
-      padding: 12px 16px 72px;
+      padding: 16px 18px 92px;
     }
     .doc-header {
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     }
     .note-title {
-      background: linear-gradient(90deg, var(--h1), var(--h2));
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      color: var(--h1);
-      font-size: 1.5em;
+      color: var(--text);
+      font-size: 1.56em;
       font-weight: 800;
-      line-height: 1.35;
-      margin: 4px 0 6px;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      margin: 4px 0 8px;
     }
     .page-stats {
       display: flex;
@@ -342,6 +1015,7 @@ ${rootVarsCss}
       padding: 1px 7px;
       border-radius: 6px;
       background: var(--panel3);
+      border: 1px solid var(--border);
       color: var(--h4);
       font-weight: 700;
       font-size: 0.9em;
@@ -364,31 +1038,39 @@ ${rootVarsCss}
       white-space: nowrap;
       cursor: pointer;
     }
-    .chip:hover { border-color: var(--h2); color: var(--h2); }
-    h1 { color: var(--h1); font-size: 1.47em; font-weight: 700; margin-top: 1.05em; margin-bottom: 0.4em; }
-    h2 { color: var(--h2); font-size: 1.24em; font-weight: 700; margin-top: 1.15em; margin-bottom: 0.35em; }
-    h3 { color: var(--h3); font-size: 1.06em; font-weight: 700; margin-top: 1em; margin-bottom: 0.3em; }
-    h4 { color: var(--h4); font-size: 0.96em; font-weight: 700; margin-top: 0.9em; margin-bottom: 0.25em; }
-    p { margin: 0.55em 0; overflow-wrap: anywhere; }
-    a { color: var(--h2); text-decoration: underline; word-break: break-word; }
-    ul, ol { padding-inline-start: 22px; margin: 0.5em 0; }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+    h1, h2, h3, h4 {
+      line-height: 1.3;
+      scroll-margin-top: 20px;
+      letter-spacing: -0.01em;
+    }
+    h1 { color: var(--h1); font-size: 1.48em; font-weight: 750; margin-top: 1.2em; margin-bottom: 0.42em; }
+    h2 { color: var(--h2); font-size: 1.25em; font-weight: 700; margin-top: 1.25em; margin-bottom: 0.38em; }
+    h3 { color: var(--h3); font-size: 1.07em; font-weight: 680; margin-top: 1.05em; margin-bottom: 0.32em; }
+    h4 { color: var(--h4); font-size: 0.97em; font-weight: 650; margin-top: 0.95em; margin-bottom: 0.28em; }
+    p { margin: 0.6em 0; overflow-wrap: anywhere; }
+    a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; word-break: break-word; }
+    ul, ol { padding-inline-start: 24px; margin: 0.55em 0; }
     ul ul, ol ul, ul ol, ol ol { margin: 0.25em 0; }
-    li { margin: 0.2em 0; overflow-wrap: anywhere; }
+    li { margin: 0.24em 0; overflow-wrap: anywhere; }
     li::marker { color: var(--h1); }
-    li.task { list-style: none; margin-inline-start: -18px; }
+    li.task { list-style: none; margin-inline-start: -16px; min-height: 30px; padding: 2px 0; }
     li.task input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      vertical-align: middle;
-      margin-inline-end: 7px;
-      accent-color: var(--h2);
+      width: 20px;
+      height: 20px;
+      min-width: 20px;
+      min-height: 20px;
+      vertical-align: -4px;
+      margin: 0;
+      margin-inline-end: 9px;
+      accent-color: var(--accent);
       cursor: pointer;
     }
     li.task.task-done { opacity: 0.72; }
     blockquote {
-      margin: 12px 0;
+      margin: 14px 0;
       padding: 10px 14px;
-      border-inline-start: 3px solid var(--h2);
+      border-inline-start: 3px solid var(--accent);
       background: var(--panel);
       border-radius: 8px;
       overflow-wrap: anywhere;
@@ -400,8 +1082,8 @@ ${rootVarsCss}
     }
     .box {
       background: var(--callout);
-      border-inline-start: 4px solid var(--h2);
-      padding: 11px 14px;
+      border-inline-start: 4px solid var(--accent);
+      padding: 12px 14px;
       border-radius: 10px;
       margin: 14px 0;
     }
@@ -410,17 +1092,18 @@ ${rootVarsCss}
     .gold {
       background: var(--gold-callout);
       border-inline-start: 4px solid var(--gold-border);
-      padding: 11px 14px;
+      padding: 12px 14px;
       border-radius: 10px;
       margin: 14px 0;
     }
     code {
       color: var(--h4);
       background: var(--panel3);
-      padding: 2px 7px;
+      border: 1px solid var(--border);
+      padding: 2px 6px;
       border-radius: 6px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.88em;
+      font-size: 0.87em;
     }
     .code-block {
       background: var(--panel);
@@ -447,14 +1130,22 @@ ${rootVarsCss}
       color: var(--muted);
     }
     .code-copy-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 32px;
       border: 1px solid var(--border);
       background: var(--panel);
       color: var(--text);
       border-radius: 6px;
-      padding: 2px 9px;
-      font-size: 0.72em;
+      padding: 4px 12px;
+      font-size: 0.75em;
       font-weight: 600;
       cursor: pointer;
+    }
+    .code-copy-btn.is-copying {
+      border-color: var(--accent);
+      color: var(--accent);
     }
     pre {
       margin: 0;
@@ -465,7 +1156,7 @@ ${rootVarsCss}
       direction: ltr;
       text-align: left;
     }
-    pre code { background: transparent; padding: 0; color: var(--text); font-size: 1em; }
+    pre code { background: transparent; border: none; padding: 0; color: var(--text); font-size: 1em; }
     .tok-keyword { color: var(--h1); font-weight: 600; }
     .tok-type { color: var(--h2); }
     .tok-string { color: var(--h3); }
@@ -480,9 +1171,17 @@ ${rootVarsCss}
       -webkit-overflow-scrolling: touch;
     }
     table { border-collapse: collapse; width: 100%; min-width: 280px; }
-    th, td { border-bottom: 1px solid var(--border); padding: 10px 12px; text-align: start; font-size: 0.92em; overflow-wrap: anywhere; }
+    th, td {
+      border-bottom: 1px solid var(--border);
+      padding: 10px 12px;
+      text-align: start;
+      font-size: 0.92em;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    tr:nth-child(even) td { background: var(--alt-row); }
     tr:last-child td { border-bottom: none; }
-    th { background: var(--panel); font-weight: 700; }
+    th { background: var(--panel); font-weight: 700; border-bottom-color: var(--border-strong); }
     hr { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
     img, svg { max-width: 100%; height: auto; }
     img { border-radius: 8px; display: block; margin: 10px auto; }
@@ -506,7 +1205,7 @@ ${rootVarsCss}
     }
     @keyframes hlFlash {
       0%, 100% { outline: 0 solid transparent; }
-      30%, 70% { outline: 3px solid var(--h2); }
+      30%, 70% { outline: 3px solid var(--accent); }
     }
     mark.hl-flash {
       animation: hlFlash 1.2s ease;
@@ -517,7 +1216,7 @@ ${rootVarsCss}
       max-width: 290px;
       background: var(--popover);
       color: var(--text);
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-strong);
       border-radius: 12px;
       padding: 10px 14px;
       font-size: 0.84em;
@@ -534,6 +1233,7 @@ ${rootVarsCss}
       margin: 12px 0;
       padding: 10px 14px;
       background: var(--panel);
+      border: 1px solid var(--border);
       border-radius: 8px;
       text-align: center;
       overflow-x: auto;
@@ -581,22 +1281,24 @@ ${rootVarsCss}
         print-color-adjust: exact !important;
       }
       html, body { background-color: var(--bg) !important; color: var(--text) !important; }
+      .note-title {
+        background: none !important;
+        -webkit-background-clip: border-box !important;
+        -webkit-text-fill-color: currentColor !important;
+        color: var(--text) !important;
+      }
       .quick-chips, #mindbox-hover-card { display: none !important; }
     }
   </style>
 </head>
 <body>
   <main>
-    <div class="doc-header">
-      <h1 class="note-title" dir="auto">${escapeHtml(note.title || 'Untitled')}</h1>
-      ${statsHtml}
-      ${quickChipsHtml}
-    </div>
+    ${docHeaderHtml}
     <div id="note-body">
       ${bodyHtml || '<p class="empty">This note is empty. Tap Edit to start writing.</p>'}
     </div>
   </main>
-  ${includeScript ? `<script>\n${buildReaderScript(initialScrollRatio, highlightsJson)}\n</script>` : ''}
+  ${includeScript ? `<script id="mindbox-reader-script" data-mindbox-reader="1">\n${buildReaderScript(initialScrollRatio, highlightsJson, options.renderId)}\n</script>` : ''}
 </body>
 </html>`;
 
