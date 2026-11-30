@@ -45,11 +45,28 @@ export function buildReaderScript(
     }
   }
 
-  function updateScrollState() {
+  var lastSentProgress = -1;
+  var lastProgressTime = 0;
+  var lastSentHeadingId = '__init__';
+
+  function updateScrollState(force) {
+    var now = Date.now();
     var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
     var maxScroll = document.documentElement.scrollHeight - window.innerHeight;
     var progress = maxScroll > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
-    postToApp({ type: 'SCROLL_PROGRESS', progress: progress });
+    if (
+      force ||
+      now - lastProgressTime >= 120 ||
+      Math.abs(progress - lastSentProgress) >= 0.02 ||
+      progress === 0 ||
+      progress === 1
+    ) {
+      if (force || Math.abs(progress - lastSentProgress) >= 0.005) {
+        lastSentProgress = progress;
+        lastProgressTime = now;
+        postToApp({ type: 'SCROLL_PROGRESS', progress: progress });
+      }
+    }
 
     var headings = document.querySelectorAll('main h1:not(.note-title), main h2, main h3');
     var activeId = null;
@@ -64,7 +81,10 @@ export function buildReaderScript(
     if (!activeId && headings.length > 0) {
       activeId = headings[0].id;
     }
-    postToApp({ type: 'ACTIVE_HEADING', headingId: activeId });
+    if (force || activeId !== lastSentHeadingId) {
+      lastSentHeadingId = activeId;
+      postToApp({ type: 'ACTIVE_HEADING', headingId: activeId });
+    }
   }
 
   var ticking = false;
@@ -73,7 +93,7 @@ export function buildReaderScript(
       ticking = true;
       window.requestAnimationFrame(function () {
         ticking = false;
-        updateScrollState();
+        updateScrollState(false);
       });
     }
   }, { passive: true });
@@ -208,7 +228,7 @@ export function buildReaderScript(
     applyHighlights(currentHighlights);
     postToApp({ type: 'TOC', headings: collectHeadings() });
     restoreScroll(${safeRatio});
-    updateScrollState();
+    updateScrollState(true);
     postToApp({ type: 'READY' });
   }
 

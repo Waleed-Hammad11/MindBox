@@ -23,8 +23,11 @@ function decodeBasicEntities(text: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
-function stripTags(html: string): string {
-  return decodeBasicEntities(html.replace(/<[^>]+>/g, '')).trim();
+export function stripBodyTags(html: string): string {
+  const withoutStyleAndSvg = html
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, ' ');
+  return decodeBasicEntities(withoutStyleAndSvg.replace(/<[^>]+>/g, '')).trim();
 }
 
 /**
@@ -41,7 +44,7 @@ export function extractTocFromHtml(html: string): TocHeading[] {
     const level = parseInt(match[1], 10) as 1 | 2 | 3;
     const attrs = match[2] ?? '';
     const inner = match[3] ?? '';
-    const text = stripTags(inner);
+    const text = stripBodyTags(inner);
     if (!text) continue;
 
     const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
@@ -84,17 +87,41 @@ export function buildTocTree(headings: TocHeading[]): TocTreeNode[] {
 }
 
 /**
+ * Computes word count, estimated read time, and heading count from already-rendered body HTML
+ * (avoids running sanitize/Markdown parsing twice).
+ */
+export function computeNoteStatsFromHtml(
+  bodyHtml: string,
+  headingsCount?: number,
+): NoteStats {
+  const headings = headingsCount ?? extractTocFromHtml(bodyHtml).length;
+  const plain = stripBodyTags(bodyHtml);
+  if (!plain) return { words: 0, minutes: 0, headings };
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < plain.length; i++) {
+    const code = plain.charCodeAt(i);
+    const isSpace =
+      code === 32 || code === 10 || code === 13 || code === 9 || code === 160;
+    if (isSpace) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  const minutes = words === 0 ? 0 : Math.max(1, Math.ceil(words / 200));
+  return { words, minutes, headings };
+}
+
+/**
  * Computes word count, estimated read time, and heading count for the Reader header.
  */
 export function computeNoteStats(
   note: Pick<Note, 'format' | 'content'>,
 ): NoteStats {
   const bodyHtml = renderNoteBody(note);
-  const headings = extractTocFromHtml(bodyHtml).length;
-  const plain = stripTags(bodyHtml);
-  const words = plain ? plain.split(/\s+/).filter(Boolean).length : 0;
-  const minutes = Math.max(1, Math.ceil(words / 200));
-  return { words, minutes: words === 0 ? 0 : minutes, headings };
+  return computeNoteStatsFromHtml(bodyHtml);
 }
 
 /**
@@ -167,5 +194,5 @@ export function extractSectionMarkdown(
   }
 
   const slice = rest.slice(0, endOffset);
-  return stripTags(slice.replace(/<\/(p|li|h[1-6]|tr|div|blockquote)>/gi, '\n'));
+  return stripBodyTags(slice.replace(/<\/(p|li|h[1-6]|tr|div|blockquote)>/gi, '\n'));
 }

@@ -371,6 +371,22 @@ export class SQLiteDB implements MindBoxDB {
     return rows.map(rowToNote);
   }
 
+  async getNoteSummaries(folderId: string | null): Promise<Note[]> {
+    const db = this.getDb();
+    let rows: NoteRow[];
+    if (folderId === null) {
+      rows = await db.getAllAsync<NoteRow>(
+        "SELECT id, folder_id, title, format, '' AS content, created_at, updated_at FROM notes WHERE folder_id IS NULL ORDER BY updated_at DESC",
+      );
+    } else {
+      rows = await db.getAllAsync<NoteRow>(
+        "SELECT id, folder_id, title, format, '' AS content, created_at, updated_at FROM notes WHERE folder_id = ? ORDER BY updated_at DESC",
+        [folderId],
+      );
+    }
+    return rows.map(rowToNote);
+  }
+
   async getNote(id: string): Promise<Note | null> {
     const db = this.getDb();
     const row = await db.getFirstAsync<NoteRow>(
@@ -384,15 +400,24 @@ export class SQLiteDB implements MindBoxDB {
     title: string,
     format: 'markdown' | 'html',
     folderId: string | null,
+    initialContent = '',
   ): Promise<Note> {
     const db = this.getDb();
     const now = Date.now();
     const id = generateId();
     await db.runAsync(
       'INSERT INTO notes (id, folder_id, title, format, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [id, folderId, title, format, '', now, now],
+      [id, folderId, title, format, initialContent, now, now],
     );
-    return { id, folderId, title, format, content: '', createdAt: now, updatedAt: now };
+    return {
+      id,
+      folderId,
+      title,
+      format,
+      content: initialContent,
+      createdAt: now,
+      updatedAt: now,
+    };
   }
 
   async updateNote(

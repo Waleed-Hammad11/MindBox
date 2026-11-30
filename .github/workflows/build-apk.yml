@@ -130,6 +130,24 @@ jobs:
           if grep -Fxq latest-apk <<< "$tags"; then
             gh release download latest-apk --repo "$GITHUB_REPOSITORY" --pattern MindBox.apk --dir "$RUNNER_TEMP/previous"
             echo "PREVIOUS_APK=$RUNNER_TEMP/previous/MindBox.apk" >> "$GITHUB_ENV"
+
+            build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            new_vc=$("$build_tools/aapt2" dump badging MindBox.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            prev_vc=$("$build_tools/aapt2" dump badging "$RUNNER_TEMP/previous/MindBox.apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            echo "versionCode check: new=$new_vc prev=$prev_vc"
+            if [ -n "$prev_vc" ] && [ "$new_vc" -lt "$prev_vc" ]; then
+              echo "::error::APK versionCode ($new_vc) is older than published release ($prev_vc)!"
+              exit 1
+            fi
+
+            new_cert=$("$build_tools/apksigner" verify --print-certs MindBox.apk | grep "certificate SHA-256 digest" | head -n 1)
+            prev_cert=$("$build_tools/apksigner" verify --print-certs "$RUNNER_TEMP/previous/MindBox.apk" | grep "certificate SHA-256 digest" | head -n 1)
+            echo "New cert:  $new_cert"
+            echo "Prev cert: $prev_cert"
+            if [ -n "$prev_cert" ] && [ "$new_cert" != "$prev_cert" ]; then
+              echo "::error::Signing certificate mismatch between new APK and previous release!"
+              exit 1
+            fi
           fi
 
       - name: Test clean install and update on Android 15

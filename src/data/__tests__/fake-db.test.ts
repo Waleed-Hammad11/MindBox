@@ -131,4 +131,23 @@ describe('FakeDB (MindBoxDB contract)', () => {
     expect(await db.getFile(ppt.id)).toBeNull();
     expect(await db.getFile(pdf.id)).not.toBeNull();
   });
+
+  it('creates notes with initialContent in one step and returns lightweight folder summaries', async () => {
+    const folder = await db.createFolder('HTML Notes', null);
+    const created = await db.createNote(
+      'Big Page',
+      'html',
+      folder.id,
+      '<h1>Huge</h1><p>Body</p>',
+    );
+    expect(created.content).toBe('<h1>Huge</h1><p>Body</p>');
+
+    const summaries = await db.getNoteSummaries(folder.id);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].title).toBe('Big Page');
+    expect(summaries[0].content).toBe('');
+
+    const full = await db.getNote(created.id);
+    expect(full?.content).toBe('<h1>Huge</h1><p>Body</p>');
+  });
 });

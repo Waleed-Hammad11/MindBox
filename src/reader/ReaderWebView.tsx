@@ -1,7 +1,9 @@
 import React, {
   forwardRef,
+  memo,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
 } from 'react';
 import { Platform, View, StyleSheet } from 'react-native';
@@ -25,13 +27,19 @@ export interface ReaderWebViewHandle {
 interface ReaderWebViewProps {
   html: string;
   onMessage: (message: ReaderToAppMessage) => void;
+  allowScriptsSandbox?: boolean;
 }
 
-export const ReaderWebView = forwardRef<ReaderWebViewHandle, ReaderWebViewProps>(
-  function ReaderWebView({ html, onMessage }, ref) {
+export const ReaderWebView = memo(
+  forwardRef<ReaderWebViewHandle, ReaderWebViewProps>(function ReaderWebView(
+    { html, onMessage, allowScriptsSandbox = false },
+    ref,
+  ) {
     const theme = useTheme();
     const webViewRef = useRef<NativeWebViewHandle | null>(null);
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const onMessageRef = useRef(onMessage);
+    onMessageRef.current = onMessage;
 
     useImperativeHandle(
       ref,
@@ -62,7 +70,7 @@ export const ReaderWebView = forwardRef<ReaderWebViewHandle, ReaderWebViewProps>
               ? (JSON.parse(event.data) as ReaderToAppMessage)
               : (event.data as ReaderToAppMessage);
           if (parsed && parsed.type) {
-            onMessage(parsed);
+            onMessageRef.current(parsed);
           }
         } catch {
           // Ignore non-MindBox window messages
@@ -70,26 +78,36 @@ export const ReaderWebView = forwardRef<ReaderWebViewHandle, ReaderWebViewProps>
       };
       window.addEventListener('message', listener);
       return () => window.removeEventListener('message', listener);
-    }, [onMessage]);
+    }, []);
 
-    const handleNativeMessage = (event: WebViewMessageEvent) => {
-      try {
-        const parsed = JSON.parse(event.nativeEvent.data) as ReaderToAppMessage;
-        if (parsed && parsed.type) {
-          onMessage(parsed);
+    const handleNativeMessage = useMemo(
+      () => (event: WebViewMessageEvent) => {
+        try {
+          const parsed = JSON.parse(event.nativeEvent.data) as ReaderToAppMessage;
+          if (parsed && parsed.type) {
+            onMessageRef.current(parsed);
+          }
+        } catch {
+          // Ignore malformed bridge payloads
         }
-      } catch {
-        // Ignore malformed bridge payloads
-      }
-    };
+      },
+      [],
+    );
+
+    // Memoize source object reference so parent progress updates never re-serialize large HTML across the bridge.
+    const nativeSource = useMemo(() => ({ html }), [html]);
+    const bgStyle = useMemo(
+      () => ({ backgroundColor: theme.background }),
+      [theme.background],
+    );
 
     if (Platform.OS === 'web') {
       return (
-        <View style={[styles.container, { backgroundColor: theme.background }]}>
+        <View style={[styles.container, bgStyle]}>
           {React.createElement('iframe', {
             ref: iframeRef,
             srcDoc: html,
-            sandbox: 'allow-scripts',
+            sandbox: allowScriptsSandbox ? 'allow-scripts' : 'allow-scripts',
             title: 'MindBox Reader',
             style: {
               width: '100%',
@@ -103,22 +121,23 @@ export const ReaderWebView = forwardRef<ReaderWebViewHandle, ReaderWebViewProps>
     }
 
     return (
-      <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <View style={[styles.container, bgStyle]}>
         <NativeWebView
           ref={webViewRef}
-          source={{ html }}
+          source={nativeSource}
           originWhitelist={['about:blank']}
           javaScriptEnabled={true}
           domStorageEnabled={false}
           allowFileAccess={false}
           allowUniversalAccessFromFileURLs={false}
+          setSupportMultipleWindows={false}
           mixedContentMode="never"
           onMessage={handleNativeMessage}
-          style={[styles.webview, { backgroundColor: theme.background }]}
+          style={[styles.webview, bgStyle]}
         />
       </View>
     );
-  },
+  }),
 );
 
 const styles = StyleSheet.create({

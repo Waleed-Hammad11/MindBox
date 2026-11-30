@@ -1,4 +1,9 @@
 import { renderNoteBody } from '../render-markdown';
+import {
+  prepareRenderedNoteHtml,
+  renderInteractiveHtmlDocument,
+} from '../../../reader/template';
+import { darkTheme } from '../../../theme';
 
 describe('Markdown & HTML rendering pipeline', () => {
   it('renders headings with IDs, task lists, callouts, and wrapped tables', () => {
@@ -51,7 +56,8 @@ describe('Markdown & HTML rendering pipeline', () => {
     const htmlNote = `<!DOCTYPE html><html><head><title>Hidden Title</title><style>body{color:red}</style></head><body><table class="data"><tr><th>H</th></tr><tr><td>D</td></tr></table><pre class="language-python">def f():\n  return 1</pre><svg><text>246810</text></svg></body></html>`;
     const renderedHtml = renderNoteBody({ format: 'html', content: htmlNote });
     expect(renderedHtml).not.toContain('Hidden Title');
-    expect(renderedHtml).not.toContain('246810');
+    expect(renderedHtml).toContain('<style>body{color:red}</style>');
+    expect(renderedHtml).toContain('<svg><text>246810</text></svg>');
     expect(renderedHtml).toContain('<div class="table-wrap"><table class="data">');
     expect(renderedHtml).toContain('class="code-lang">python<');
     expect(renderedHtml).toContain('class="tok-keyword">def<');
@@ -63,5 +69,27 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(renderedMd).toContain('class="tok-keyword">int<');
     expect(renderedMd).toContain('data-task-index="0"');
     expect(renderedMd).toContain('data-task-index="1"');
+  });
+
+  it('prepares single-pass HTML Viewer output fast and strips only remote loaders in interactive mode', () => {
+    const bigSection = '<section class="box"><h2>Item</h2><p>Content $x^2$</p></section>\n'.repeat(
+      1500,
+    );
+    const largeHtml = `<!DOCTYPE html><html><head><style>.box{border:1px solid #444}</style><script src="https://evil.cdn/lib.js"></script><script>function toggleTab(){return 1;}</script></head><body><h1>Big HTML</h1>${bigSection}</body></html>`;
+
+    const prepared = prepareRenderedNoteHtml(
+      { title: 'Big HTML', format: 'html', content: largeHtml },
+      darkTheme,
+    );
+    expect(prepared.stats.headings).toBeGreaterThan(100);
+    expect(prepared.html).toContain('.box{border:1px solid #444}');
+
+    const interactive = renderInteractiveHtmlDocument({
+      title: 'Interactive Page',
+      content: largeHtml,
+    });
+    expect(interactive).not.toContain('https://evil.cdn/lib.js');
+    expect(interactive).toContain("connect-src 'none'");
+    expect(interactive).toContain('function toggleTab(){return 1;}');
   });
 });

@@ -81,7 +81,15 @@ function wrapTables(html: string): string {
 function assignHeadingIdsAndAutoDir(html: string): string {
   let headingIndex = 0;
 
-  let out = html.replace(
+  // Mask <style> and <svg> blocks so headings or elements inside SVG are untouched.
+  const preservedBlocks: string[] = [];
+  let out = html.replace(/<(style|svg)\b[\s\S]*?<\/\1>/gi, (block) => {
+    const token = `@@MINDBOX_RAWBLOCK_${preservedBlocks.length}@@`;
+    preservedBlocks.push(block);
+    return token;
+  });
+
+  out = out.replace(
     /<(h[1-3])(\s[^>]*)?>/gi,
     (_match, tag: string, attrs = '') => {
       let nextAttrs = attrs;
@@ -102,6 +110,12 @@ function assignHeadingIdsAndAutoDir(html: string): string {
       return `<${tag.toLowerCase()}${attrs} dir="auto">`;
     },
   );
+
+  if (preservedBlocks.length > 0) {
+    out = out.replace(/@@MINDBOX_RAWBLOCK_(\d+)@@/g, (_m, idxStr: string) => {
+      return preservedBlocks[parseInt(idxStr, 10)] ?? '';
+    });
+  }
 
   return out;
 }

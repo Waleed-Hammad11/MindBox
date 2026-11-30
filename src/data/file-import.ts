@@ -211,11 +211,10 @@ export async function importFileContent(
   const format = detectFormatFromFilename(fileName, normalizedContent);
   const title = extractTitleFromFilename(fileName);
 
-  const created = await db.createNote(title, format, folderId);
-  await db.updateNote(created.id, { content: normalizedContent });
+  const created = await db.createNote(title, format, folderId, normalizedContent);
 
   return {
-    note: { ...created, content: normalizedContent },
+    note: created,
     isLarge: byteLength >= LARGE_FILE_BYTES,
   };
 }

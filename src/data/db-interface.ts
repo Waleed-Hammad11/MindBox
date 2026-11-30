@@ -17,8 +17,9 @@ export interface MindBoxDB {
 
   // Notes
   getNotes(folderId: string | null): Promise<Note[]>;
+  getNoteSummaries(folderId: string | null): Promise<Note[]>;
   getNote(id: string): Promise<Note | null>;
-  createNote(title: string, format: 'markdown' | 'html', folderId: string | null): Promise<Note>;
+  createNote(title: string, format: 'markdown' | 'html', folderId: string | null, initialContent?: string): Promise<Note>;
   updateNote(id: string, updates: Partial<Pick<Note, 'title' | 'content' | 'folderId'>>): Promise<void>;
   deleteNote(id: string): Promise<void>;
   searchNotes(query: string): Promise<Note[]>;

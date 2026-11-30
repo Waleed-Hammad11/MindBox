@@ -493,41 +493,41 @@ function replaceMathDelimiters(
   onInline: (expr: string) => string,
 ): string {
   // Display math: $$...$$, \[...\], and \\[...\\]
-  let out = input.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => {
+  let out = input.replace(/\$\$([\s\S]{1,4000}?)\$\$/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onBlock(trimmed) : _m;
   });
 
-  out = out.replace(/\\\\\[([\s\S]+?)\\\\\]/g, (_m, expr: string) => {
+  out = out.replace(/\\\\\[([\s\S]{1,4000}?)\\\\\]/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onBlock(trimmed) : _m;
   });
 
-  out = out.replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => {
+  out = out.replace(/\\\[([\s\S]{1,4000}?)\\\]/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onBlock(trimmed) : _m;
   });
 
   // Bare LaTeX display environments (\begin{align}...\end{align}, cases, matrix, equation)
   out = out.replace(
-    /\\begin\{(align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\}([\s\S]+?)\\end\{\1\}/g,
+    /\\begin\{(align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix|vmatrix)\}([\s\S]{1,4000}?)\\end\{\1\}/g,
     (full) => onBlock(full.trim()),
   );
 
   // Inline math: \\(...\\) and \(...\)
-  out = out.replace(/\\\\\(([^\n]+?)\\\\\)/g, (_m, expr: string) => {
+  out = out.replace(/\\\\\(([^\n]{1,300}?)\\\\\)/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onInline(trimmed) : _m;
   });
 
-  out = out.replace(/\\\(([^\n]+?)\\\)/g, (_m, expr: string) => {
+  out = out.replace(/\\\(([^\n]{1,300}?)\\\)/g, (_m, expr: string) => {
     const trimmed = expr.trim();
     return trimmed ? onInline(trimmed) : _m;
   });
 
   // Inline math: $...$ (avoid matching currency like $50, $50/$100, or ($50, $100))
   out = out.replace(
-    /(^|[^\\$])\$(?!\s)([^\n$]+?)(?<!\s)\$/g,
+    /(^|[^\\$])\$(?!\s)([^\n$]{1,300}?)(?<!\s)\$/g,
     (full, prefix: string, expr: string) => {
       const trimmed = expr.trim();
       if (
@@ -613,15 +613,21 @@ function unescapeBasicEntities(text: string): string {
 
 /**
  * Replaces $$...$$, \[...\], \(...\), and $...$ math expressions in HTML while
- * preserving <code> and <pre> blocks untouched.
+ * preserving <pre>, <code>, <style>, <svg> blocks and raw HTML tag attributes untouched.
  */
 export function renderMathInHtml(html: string): string {
   const preserved: string[] = [];
-  const masked = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/gi, (block) => {
-    const token = `__MINDBOX_CODE_${preserved.length}__`;
-    preserved.push(block);
-    return token;
-  });
+  const masked = html
+    .replace(/<(pre|code|style|svg)\b[\s\S]*?<\/\1>/gi, (block) => {
+      const token = `__MINDBOX_CODE_${preserved.length}__`;
+      preserved.push(block);
+      return token;
+    })
+    .replace(/<[^>]+>/g, (tag) => {
+      const token = `__MINDBOX_CODE_${preserved.length}__`;
+      preserved.push(tag);
+      return token;
+    });
 
   const withMath = replaceMathDelimiters(
     masked,

@@ -5,7 +5,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { View, Text, Linking, StyleSheet } from 'react-native';
+import {
+  ActivityIndicator,
+  Linking,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,9 +24,7 @@ import {
   getDB,
 } from '../../../src/state';
 import {
-  extractTocFromHtml,
   extractSectionMarkdown,
-  renderNoteBody,
   renderCommentToHtml,
 } from '../../../src/domain/markdown';
 import {
@@ -47,7 +51,7 @@ import {
   NotesPanel,
 } from '../../../src/highlights';
 import {
-  renderNoteToHTML,
+  prepareRenderedNoteHtml,
   themeToCssVars,
   ReaderWebView,
   SourceView,
@@ -55,6 +59,8 @@ import {
   ReaderTopBar,
   getScrollPosition,
   saveScrollPosition,
+  type HtmlViewerMode,
+  type PreparedRenderedNote,
   type ReaderWebViewHandle,
   type ReaderToAppMessage,
   type SelectionPayload,
@@ -63,16 +69,15 @@ import {
 } from '../../../src/reader';
 
 const DIRECTION_ORDER: Direction[] = ['auto', 'rtl', 'ltr'];
+const LARGE_NOTE_ASYNC_THRESHOLD = 50_000;
 
-function stripHtmlTags(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
+function detectDefaultHtmlMode(content: string): HtmlViewerMode {
+  if (!content) return 'reader';
+  // Self-contained interactive HTML documents (scripts/buttons/widgets) open in Interactive HTML Viewer directly.
+  if (/<script\b/i.test(content)) {
+    return 'interactive';
+  }
+  return 'reader';
 }
 
 export default function ReaderScreen() {
@@ -93,6 +98,7 @@ export default function ReaderScreen() {
   } = useSettingsStore();
 
   const [viewMode, setViewMode] = useState<ViewMode>('rendered');
+  const [htmlMode, setHtmlMode] = useState<HtmlViewerMode>('reader');
   const [tocVisible, setTocVisible] = useState(false);
   const [notesVisible, setNotesVisible] = useState(false);
   const [headings, setHeadings] = useState<TocHeading[]>([]);
@@ -106,6 +112,9 @@ export default function ReaderScreen() {
     highlight?: Highlight;
     pendingSelection?: SelectionPayload;
   } | null>(null);
+
+  const [prepared, setPrepared] = useState<PreparedRenderedNote | null>(null);
+  const [preparing, setPreparing] = useState(false);
 
   const [pendingLink, setPendingLink] = useState<string | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -121,19 +130,32 @@ export default function ReaderScreen() {
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestScrollRef = useRef(0);
+  const lastModeNoteIdRef = useRef<string | null>(null);
 
   const latestThemeRef = useRef(theme);
+  const latestThemeModeRef = useRef(themeMode);
   const latestFontSizeRef = useRef(fontSize);
   const latestDirectionRef = useRef(direction);
   const initialHighlightsRef = useRef<Highlight[]>([]);
+  const latestHighlightsRef = useRef<Highlight[]>([]);
   const shownImportToastRef = useRef(false);
   const skipHtmlReloadContentRef = useRef<string | null>(null);
-  const cachedHtmlRef = useRef<string>('');
   const latestNoteRef = useRef(note);
+  const latestIdRef = useRef(id);
+  const bakedSettingsRef = useRef<{
+    themeMode: string;
+    fontSize: number;
+    direction: Direction;
+    highlightsCount: number;
+  } | null>(null);
+
   latestNoteRef.current = note;
+  latestIdRef.current = id;
   latestThemeRef.current = theme;
+  latestThemeModeRef.current = themeMode;
   latestFontSizeRef.current = fontSize;
   latestDirectionRef.current = direction;
+  latestHighlightsRef.current = highlights;
 
   const showToast = useCallback(
     (message: string, actionLabel?: string, onAction?: () => void) => {
@@ -170,15 +192,16 @@ export default function ReaderScreen() {
     }, [id, loadNote]),
   );
 
-  const plainBodyText = useMemo(() => {
-    if (!note) return '';
-    return stripHtmlTags(renderNoteBody(note));
-  }, [note?.id, note?.content, note?.format]);
-
-  const matchedHighlights = useMemo(
-    () => matchHighlights(plainBodyText, highlights),
-    [plainBodyText, highlights],
-  );
+  // Initialize HTML mode when a new HTML note opens.
+  useEffect(() => {
+    if (!note) return;
+    if (lastModeNoteIdRef.current !== note.id) {
+      lastModeNoteIdRef.current = note.id;
+      setHtmlMode(
+        note.format === 'html' ? detectDefaultHtmlMode(note.content) : 'reader',
+      );
+    }
+  }, [note?.id, note?.format, note?.content]);
 
   useEffect(() => {
     if (!note || imported !== '1' || shownImportToastRef.current) return;
@@ -186,35 +209,76 @@ export default function ReaderScreen() {
     showToast(`Imported "${note.title}"`);
   }, [note, imported, showToast]);
 
+  // Single-pass note preparation (eliminates 4x duplicate sanitization/parsing; non-blocking for large notes).
   useEffect(() => {
-    if (!note) return;
-    const body = renderNoteBody(note);
-    const extracted = extractTocFromHtml(body);
-    setHeadings(extracted);
-    setActiveHeadingId(extracted[0]?.id ?? null);
-  }, [note?.id, note?.content, note?.format]);
+    if (!note || initialScrollRatio === null) {
+      setPrepared(null);
+      return;
+    }
 
-  const html = useMemo(() => {
-    if (!note || initialScrollRatio === null) return '';
     if (
       skipHtmlReloadContentRef.current !== null &&
-      note.content === skipHtmlReloadContentRef.current &&
-      cachedHtmlRef.current
+      note.content === skipHtmlReloadContentRef.current
     ) {
       skipHtmlReloadContentRef.current = null;
-      return cachedHtmlRef.current;
+      return;
     }
-    const generated = renderNoteToHTML(note, latestThemeRef.current, {
-      fontSize: latestFontSizeRef.current,
-      direction: latestDirectionRef.current,
-      initialScrollRatio,
-      highlights: initialHighlightsRef.current,
-      includeScript: true,
-      includeHeaderStats: true,
+
+    const computePrepared = () => {
+      const next = prepareRenderedNoteHtml(note, latestThemeRef.current, {
+        fontSize: latestFontSizeRef.current,
+        direction: latestDirectionRef.current,
+        initialScrollRatio,
+        highlights: initialHighlightsRef.current,
+        includeScript: true,
+        includeHeaderStats: true,
+        htmlMode: note.format === 'html' ? htmlMode : 'reader',
+      });
+      bakedSettingsRef.current = {
+        themeMode: latestThemeModeRef.current,
+        fontSize: latestFontSizeRef.current,
+        direction: latestDirectionRef.current,
+        highlightsCount: initialHighlightsRef.current.length,
+      };
+      setPrepared(next);
+      setHeadings(next.headings);
+      setActiveHeadingId(next.headings[0]?.id ?? null);
+      setPreparing(false);
+    };
+
+    const isLarge = (note.content?.length ?? 0) >= LARGE_NOTE_ASYNC_THRESHOLD;
+    if (!isLarge) {
+      computePrepared();
+      return;
+    }
+
+    let cancelled = false;
+    setPreparing(true);
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        if (!cancelled) computePrepared();
+      }, 16);
     });
-    cachedHtmlRef.current = generated;
-    return generated;
-  }, [note?.id, note?.title, note?.content, note?.format, initialScrollRatio]);
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, [
+    note?.id,
+    note?.title,
+    note?.content,
+    note?.format,
+    initialScrollRatio,
+    htmlMode,
+  ]);
+
+  const matchedHighlights = useMemo(
+    () => matchHighlights(prepared?.plainText ?? '', highlights),
+    [prepared?.plainText, highlights],
+  );
 
   const pushHighlightsToWebView = useCallback((list: Highlight[]) => {
     if (!webViewReadyRef.current) return;
@@ -307,50 +371,70 @@ export default function ReaderScreen() {
     showToast('Highlight removed');
   };
 
+  // Stable callback (uses refs) so ReaderWebView memoization stays intact across scroll & state changes.
   const handleWebViewMessage = useCallback(
     (msg: ReaderToAppMessage) => {
       switch (msg.type) {
-        case 'READY':
+        case 'READY': {
           webViewReadyRef.current = true;
-          webViewRef.current?.sendMessage({
-            type: 'SET_THEME',
-            mode: themeMode,
-            cssVars: themeToCssVars(theme),
-          });
-          webViewRef.current?.sendMessage({
-            type: 'SET_FONT_SIZE',
-            percent: fontSize,
-          });
-          webViewRef.current?.sendMessage({
-            type: 'SET_DIRECTION',
-            direction,
-          });
-          pushHighlightsToWebView(highlights);
+          const baked = bakedSettingsRef.current;
+          if (!baked || baked.themeMode !== latestThemeModeRef.current) {
+            webViewRef.current?.sendMessage({
+              type: 'SET_THEME',
+              mode: latestThemeModeRef.current,
+              cssVars: themeToCssVars(latestThemeRef.current),
+            });
+          }
+          if (!baked || baked.fontSize !== latestFontSizeRef.current) {
+            webViewRef.current?.sendMessage({
+              type: 'SET_FONT_SIZE',
+              percent: latestFontSizeRef.current,
+            });
+          }
+          if (!baked || baked.direction !== latestDirectionRef.current) {
+            webViewRef.current?.sendMessage({
+              type: 'SET_DIRECTION',
+              direction: latestDirectionRef.current,
+            });
+          }
+          if (
+            !baked ||
+            baked.highlightsCount !== latestHighlightsRef.current.length
+          ) {
+            pushHighlightsToWebView(latestHighlightsRef.current);
+          }
           break;
+        }
         case 'TOC':
-          setHeadings(msg.headings);
+          if (msg.headings.length > 0) {
+            setHeadings(msg.headings);
+          }
           break;
         case 'ACTIVE_HEADING':
           setActiveHeadingId(msg.headingId);
           break;
-        case 'SCROLL_PROGRESS':
+        case 'SCROLL_PROGRESS': {
           latestScrollRef.current = msg.progress;
           setProgress(msg.progress);
-          if (id) {
+          const noteId = latestIdRef.current;
+          if (noteId) {
             if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
             scrollTimerRef.current = setTimeout(() => {
-              void saveScrollPosition(id, msg.progress);
+              void saveScrollPosition(noteId, msg.progress);
             }, 300);
           }
           break;
+        }
         case 'SELECTION':
           setSelection(msg.payload);
           break;
         case 'SELECTION_CLEARED':
-          setSelection(null);
+          setSelection((prev) => (prev === null ? prev : null));
           break;
         case 'HIGHLIGHT_TAPPED': {
-          const found = highlights.find((h) => h.id === msg.highlightId);
+          const found = latestHighlightsRef.current.find(
+            (h) => h.id === msg.highlightId,
+          );
           if (found) setEditingHighlight(found);
           break;
         }
@@ -383,7 +467,7 @@ export default function ReaderScreen() {
         }
       }
     },
-    [id, theme, themeMode, fontSize, direction, highlights, pushHighlightsToWebView],
+    [pushHighlightsToWebView, showToast],
   );
 
   const handleCycleDirection = () => {
@@ -462,206 +546,227 @@ export default function ReaderScreen() {
           { backgroundColor: theme.background, paddingBottom: insets.bottom },
         ]}
       >
-      <ReaderTopBar
-        title={note.title}
-        progress={progress}
-        viewMode={viewMode}
-        onToggleViewMode={(m) => {
-          setSelection(null);
-          setViewMode(m);
-        }}
-        onBack={() => router.back()}
-        onOpenToc={() => setTocVisible(true)}
-        highlightCount={highlights.length}
-        onOpenNotes={() => setNotesVisible(true)}
-        onEdit={() => router.push(`/note/${note.id}/edit`)}
-        onMoveNote={() => setMoveOpen(true)}
-        onDeleteNote={() => setDeleteOpen(true)}
-        fontSize={fontSize}
-        onFontSmaller={() => void setFontSize(fontSize - 10)}
-        onFontReset={() => void setFontSize(100)}
-        onFontBigger={() => void setFontSize(fontSize + 10)}
-        direction={direction}
-        onCycleDirection={handleCycleDirection}
-        themeMode={themeMode}
-        onSelectTheme={(mode) => void setTheme(mode)}
-        onCopyMarkdown={() => void handleCopyMarkdown()}
-        onExportMarkdown={() => void handleExportMarkdown()}
-        onExportHtml={() => void handleExportHtml()}
-        onExportPdf={() => void handleExportPdf()}
-      />
-
-      {viewMode === 'rendered' ? (
-        <ReaderWebView
-          ref={webViewRef}
-          html={html}
-          onMessage={handleWebViewMessage}
-        />
-      ) : (
-        <SourceView
-          content={note.content}
+        <ReaderTopBar
+          title={note.title}
+          progress={progress}
+          viewMode={viewMode}
+          onToggleViewMode={(m) => {
+            setSelection(null);
+            setViewMode(m);
+          }}
+          isHtmlNote={note.format === 'html'}
+          htmlMode={htmlMode}
+          onChangeHtmlMode={(nextMode) => {
+            webViewReadyRef.current = false;
+            setSelection(null);
+            setHtmlMode(nextMode);
+          }}
+          onBack={() => router.back()}
+          onOpenToc={() => setTocVisible(true)}
+          highlightCount={highlights.length}
+          onOpenNotes={() => setNotesVisible(true)}
+          onEdit={() => router.push(`/note/${note.id}/edit`)}
+          onMoveNote={() => setMoveOpen(true)}
+          onDeleteNote={() => setDeleteOpen(true)}
           fontSize={fontSize}
+          onFontSmaller={() => void setFontSize(fontSize - 10)}
+          onFontReset={() => void setFontSize(100)}
+          onFontBigger={() => void setFontSize(fontSize + 10)}
           direction={direction}
+          onCycleDirection={handleCycleDirection}
+          themeMode={themeMode}
+          onSelectTheme={(mode) => void setTheme(mode)}
+          onCopyMarkdown={() => void handleCopyMarkdown()}
+          onExportMarkdown={() => void handleExportMarkdown()}
+          onExportHtml={() => void handleExportHtml()}
+          onExportPdf={() => void handleExportPdf()}
         />
-      )}
 
-      <SelectionToolbar
-        visible={viewMode === 'rendered' && selection !== null}
-        onPickColor={(color) => {
-          if (selection) void handleCreateHighlight(selection, color, null);
-        }}
-        onComment={() => {
-          if (selection) {
-            setCommentEditorTarget({ pendingSelection: selection });
+        {viewMode === 'rendered' ? (
+          preparing || !prepared?.html ? (
+            <View style={styles.preparingBox}>
+              <ActivityIndicator size="large" color={theme.h2} />
+              <Text style={[styles.preparingText, { color: theme.muted }]}>
+                Preparing document...
+              </Text>
+            </View>
+          ) : (
+            <ReaderWebView
+              ref={webViewRef}
+              html={prepared.html}
+              allowScriptsSandbox={note.format === 'html' && htmlMode === 'interactive'}
+              onMessage={handleWebViewMessage}
+            />
+          )
+        ) : (
+          <SourceView
+            content={note.content}
+            fontSize={fontSize}
+            direction={direction}
+          />
+        )}
+
+        <SelectionToolbar
+          visible={
+            viewMode === 'rendered' &&
+            !(note.format === 'html' && htmlMode === 'interactive') &&
+            selection !== null
           }
-        }}
-        onCopySelectionMd={() => {
-          if (!selection) return;
-          void Clipboard.setStringAsync(selection.exact).then(() => {
+          onPickColor={(color) => {
+            if (selection) void handleCreateHighlight(selection, color, null);
+          }}
+          onComment={() => {
+            if (selection) {
+              setCommentEditorTarget({ pendingSelection: selection });
+            }
+          }}
+          onCopySelectionMd={() => {
+            if (!selection) return;
+            void Clipboard.setStringAsync(selection.exact).then(() => {
+              setSelection(null);
+              webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
+              showToast('Selection copied');
+            });
+          }}
+          onDismiss={() => {
             setSelection(null);
             webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
-            showToast('Selection copied');
-          });
-        }}
-        onDismiss={() => {
-          setSelection(null);
-          webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
-        }}
-      />
+          }}
+        />
 
-      <HighlightPopup
-        highlight={editingHighlight}
-        onChangeColor={(hlId, color) => void handleUpdateHighlightColor(hlId, color)}
-        onSaveComment={(hlId, comment) =>
-          void handleUpdateHighlightComment(hlId, comment)
-        }
-        onOpenFullEditor={(hl) => setCommentEditorTarget({ highlight: hl })}
-        onDelete={(hlId) => void handleDeleteHighlight(hlId)}
-        onClose={() => setEditingHighlight(null)}
-      />
-
-      <CommentEditorModal
-        visible={commentEditorTarget !== null}
-        quotedText={
-          commentEditorTarget?.highlight?.exact ??
-          commentEditorTarget?.pendingSelection?.exact ??
-          ''
-        }
-        initialComment={commentEditorTarget?.highlight?.comment ?? ''}
-        isExisting={Boolean(commentEditorTarget?.highlight)}
-        onAutosave={(comment) => {
-          if (commentEditorTarget?.highlight) {
-            void handleUpdateHighlightComment(
-              commentEditorTarget.highlight.id,
-              comment,
-            );
+        <HighlightPopup
+          highlight={editingHighlight}
+          onChangeColor={(hlId, color) => void handleUpdateHighlightColor(hlId, color)}
+          onSaveComment={(hlId, comment) =>
+            void handleUpdateHighlightComment(hlId, comment)
           }
-        }}
-        onSave={(comment) => {
-          if (commentEditorTarget?.highlight) {
-            void handleUpdateHighlightComment(
-              commentEditorTarget.highlight.id,
-              comment,
-            );
-          } else if (commentEditorTarget?.pendingSelection) {
-            void handleCreateHighlight(
-              commentEditorTarget.pendingSelection,
-              'yellow',
-              comment,
-            );
+          onOpenFullEditor={(hl) => setCommentEditorTarget({ highlight: hl })}
+          onDelete={(hlId) => void handleDeleteHighlight(hlId)}
+          onClose={() => setEditingHighlight(null)}
+        />
+
+        <CommentEditorModal
+          visible={commentEditorTarget !== null}
+          quotedText={
+            commentEditorTarget?.highlight?.exact ??
+            commentEditorTarget?.pendingSelection?.exact ??
+            ''
           }
-        }}
-        onClose={() => setCommentEditorTarget(null)}
-      />
+          initialComment={commentEditorTarget?.highlight?.comment ?? ''}
+          isExisting={Boolean(commentEditorTarget?.highlight)}
+          onAutosave={(comment) => {
+            if (commentEditorTarget?.highlight) {
+              void handleUpdateHighlightComment(
+                commentEditorTarget.highlight.id,
+                comment,
+              );
+            }
+          }}
+          onSave={(comment) => {
+            if (commentEditorTarget?.highlight) {
+              void handleUpdateHighlightComment(
+                commentEditorTarget.highlight.id,
+                comment,
+              );
+            } else if (commentEditorTarget?.pendingSelection) {
+              void handleCreateHighlight(
+                commentEditorTarget.pendingSelection,
+                'yellow',
+                comment,
+              );
+            }
+          }}
+          onClose={() => setCommentEditorTarget(null)}
+        />
 
-      <TocPanel
-        visible={tocVisible}
-        headings={headings}
-        activeHeadingId={activeHeadingId}
-        onSelectHeading={(headingId) => {
-          if (viewMode !== 'rendered') setViewMode('rendered');
-          webViewRef.current?.sendMessage({
-            type: 'SCROLL_TO_HEADING',
-            headingId,
-          });
-        }}
-        onCopySection={(headingId) => void handleCopySection(headingId)}
-        onClose={() => setTocVisible(false)}
-      />
+        <TocPanel
+          visible={tocVisible}
+          headings={headings}
+          activeHeadingId={activeHeadingId}
+          onSelectHeading={(headingId) => {
+            if (viewMode !== 'rendered') setViewMode('rendered');
+            webViewRef.current?.sendMessage({
+              type: 'SCROLL_TO_HEADING',
+              headingId,
+            });
+          }}
+          onCopySection={(headingId) => void handleCopySection(headingId)}
+          onClose={() => setTocVisible(false)}
+        />
 
-      <NotesPanel
-        visible={notesVisible}
-        items={matchedHighlights}
-        onGoTo={(hlId) => {
-          if (viewMode !== 'rendered') setViewMode('rendered');
-          webViewRef.current?.sendMessage({
-            type: 'SCROLL_TO_HIGHLIGHT',
-            highlightId: hlId,
-          });
-        }}
-        onEdit={(hl) => {
-          setNotesVisible(false);
-          setEditingHighlight(hl);
-        }}
-        onOpenEditor={(hl) => {
-          setNotesVisible(false);
-          setCommentEditorTarget({ highlight: hl });
-        }}
-        onDelete={(hlId) => void handleDeleteHighlight(hlId)}
-        onCopyAllNotes={() => {
-          const md = buildNotesSummaryMarkdown(note.title, highlights);
-          void Clipboard.setStringAsync(md).then(() =>
-            showToast('Highlights copied as Markdown'),
-          );
-        }}
-        onClose={() => setNotesVisible(false)}
-      />
+        <NotesPanel
+          visible={notesVisible}
+          items={matchedHighlights}
+          onGoTo={(hlId) => {
+            if (viewMode !== 'rendered') setViewMode('rendered');
+            webViewRef.current?.sendMessage({
+              type: 'SCROLL_TO_HIGHLIGHT',
+              highlightId: hlId,
+            });
+          }}
+          onEdit={(hl) => {
+            setNotesVisible(false);
+            setEditingHighlight(hl);
+          }}
+          onOpenEditor={(hl) => {
+            setNotesVisible(false);
+            setCommentEditorTarget({ highlight: hl });
+          }}
+          onDelete={(hlId) => void handleDeleteHighlight(hlId)}
+          onCopyAllNotes={() => {
+            const md = buildNotesSummaryMarkdown(note.title, highlights);
+            void Clipboard.setStringAsync(md).then(() =>
+              showToast('Highlights copied as Markdown'),
+            );
+          }}
+          onClose={() => setNotesVisible(false)}
+        />
 
-      <MovePicker
-        visible={moveOpen}
-        itemTitle={note.title}
-        excludeIds={[]}
-        onSelect={async (targetFolderId) => {
-          await moveItem('note', note.id, targetFolderId);
-          setMoveOpen(false);
-          showToast('Note moved');
-        }}
-        onCancel={() => setMoveOpen(false)}
-      />
+        <MovePicker
+          visible={moveOpen}
+          itemTitle={note.title}
+          excludeIds={[]}
+          onSelect={async (targetFolderId) => {
+            await moveItem('note', note.id, targetFolderId);
+            setMoveOpen(false);
+            showToast('Note moved');
+          }}
+          onCancel={() => setMoveOpen(false)}
+        />
 
-      <ConfirmDialog
-        visible={deleteOpen}
-        title={`Delete "${note.title}"?`}
-        message="This permanently deletes this note and its highlights. This cannot be undone."
-        onConfirm={async () => {
-          await deleteNote(note.id);
-          setDeleteOpen(false);
-          router.back();
-        }}
-        onCancel={() => setDeleteOpen(false)}
-      />
+        <ConfirmDialog
+          visible={deleteOpen}
+          title={`Delete "${note.title}"?`}
+          message="This permanently deletes this note and its highlights. This cannot be undone."
+          onConfirm={async () => {
+            await deleteNote(note.id);
+            setDeleteOpen(false);
+            router.back();
+          }}
+          onCancel={() => setDeleteOpen(false)}
+        />
 
-      <ConfirmDialog
-        visible={pendingLink !== null}
-        title="Open in browser?"
-        message="This link leaves MindBox and needs internet:"
-        linkPreview={pendingLink ?? ''}
-        confirmLabel="Open"
-        confirmTone="primary"
-        onConfirm={() => {
-          const url = pendingLink;
-          setPendingLink(null);
-          if (url) void Linking.openURL(url);
-        }}
-        onCancel={() => setPendingLink(null)}
-      />
+        <ConfirmDialog
+          visible={pendingLink !== null}
+          title="Open in browser?"
+          message="This link leaves MindBox and needs internet:"
+          linkPreview={pendingLink ?? ''}
+          confirmLabel="Open"
+          confirmTone="primary"
+          onConfirm={() => {
+            const url = pendingLink;
+            setPendingLink(null);
+            if (url) void Linking.openURL(url);
+          }}
+          onCancel={() => setPendingLink(null)}
+        />
 
-      <Toast
-        visible={toast !== null}
-        message={toast?.message ?? ''}
-        actionLabel={toast?.actionLabel}
-        onAction={toast?.onAction}
-      />
+        <Toast
+          visible={toast !== null}
+          message={toast?.message ?? ''}
+          actionLabel={toast?.actionLabel}
+          onAction={toast?.onAction}
+        />
       </View>
     </ScreenTransition>
   );
@@ -669,5 +774,15 @@ export default function ReaderScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  loading: { padding: 20, textAlign: 'center', marginTop: 40, fontSize: 16 },
+  preparingBox: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+    padding: 24,
+  },
+  preparingText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
 });

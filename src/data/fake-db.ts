@@ -185,6 +185,13 @@ export class FakeDB implements MindBoxDB {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  async getNoteSummaries(folderId: string | null): Promise<Note[]> {
+    return Array.from(this.notes.values())
+      .filter((n) => n.folderId === folderId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((n) => ({ ...n, content: '' }));
+  }
+
   async getNote(id: string): Promise<Note | null> {
     return this.notes.get(id) ?? null;
   }
@@ -193,6 +200,7 @@ export class FakeDB implements MindBoxDB {
     title: string,
     format: 'markdown' | 'html',
     folderId: string | null,
+    initialContent = '',
   ): Promise<Note> {
     const now = Date.now();
     const note: Note = {
@@ -200,7 +208,7 @@ export class FakeDB implements MindBoxDB {
       folderId,
       title,
       format,
-      content: '',
+      content: initialContent,
       createdAt: now,
       updatedAt: now,
     };

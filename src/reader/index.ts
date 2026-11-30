@@ -4,7 +4,15 @@ export type {
   AppToReaderMessage,
   ReaderToAppMessage,
 } from './bridge';
-export { renderNoteToHTML, themeToCssVars, type RenderNoteOptions } from './template';
+export {
+  renderNoteToHTML,
+  prepareRenderedNoteHtml,
+  renderInteractiveHtmlDocument,
+  themeToCssVars,
+  type RenderNoteOptions,
+  type PreparedRenderedNote,
+  type HtmlViewerMode,
+} from './template';
 export { ReaderWebView, type ReaderWebViewHandle } from './ReaderWebView';
 export { ProgressBar } from './ProgressBar';
 export { SourceView } from './SourceView';

@@ -15,6 +15,7 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { IconBadge } from '../components/IconBadge';
 import { AnimatedPressable } from '../components/AnimatedPressable';
 import { ProgressBar } from './ProgressBar';
+import type { HtmlViewerMode } from './template';
 
 export type ViewMode = 'rendered' | 'source';
 
@@ -23,6 +24,9 @@ interface ReaderTopBarProps {
   progress: number;
   viewMode: ViewMode;
   onToggleViewMode: (mode: ViewMode) => void;
+  isHtmlNote?: boolean;
+  htmlMode?: HtmlViewerMode;
+  onChangeHtmlMode?: (mode: HtmlViewerMode) => void;
   onBack: () => void;
   onOpenToc: () => void;
   highlightCount: number;
@@ -55,6 +59,9 @@ export function ReaderTopBar({
   progress,
   viewMode,
   onToggleViewMode,
+  isHtmlNote = false,
+  htmlMode = 'reader',
+  onChangeHtmlMode,
   onBack,
   onOpenToc,
   highlightCount,
@@ -231,14 +238,59 @@ export function ReaderTopBar({
         </View>
       ) : null}
 
-      <SegmentedControl<ViewMode>
-        value={viewMode}
-        onChange={onToggleViewMode}
-        options={[
-          { value: 'rendered', label: 'Rendered' },
-          { value: 'source', label: 'Source' },
+      <View
+        style={[
+          styles.modeBarRow,
+          isHtmlNote && viewMode === 'rendered' && onChangeHtmlMode
+            ? styles.modeBarWithChip
+            : null,
         ]}
-      />
+      >
+        <View style={styles.modeControlWrap}>
+          <SegmentedControl<ViewMode>
+            value={viewMode}
+            onChange={onToggleViewMode}
+            options={[
+              { value: 'rendered', label: 'Rendered' },
+              { value: 'source', label: 'Source' },
+            ]}
+          />
+        </View>
+        {isHtmlNote && viewMode === 'rendered' && onChangeHtmlMode ? (
+          <TouchableOpacity
+            style={[
+              styles.htmlModeChip,
+              {
+                backgroundColor:
+                  htmlMode === 'interactive' ? theme.h2 : theme.panel3,
+                borderColor:
+                  htmlMode === 'interactive' ? theme.h2 : theme.border,
+              },
+            ]}
+            onPress={() =>
+              onChangeHtmlMode(
+                htmlMode === 'interactive' ? 'reader' : 'interactive',
+              )
+            }
+            activeOpacity={0.78}
+            accessibilityLabel="Switch HTML viewer mode"
+          >
+            <Feather
+              name={htmlMode === 'interactive' ? 'globe' : 'book-open'}
+              size={14}
+              color={htmlMode === 'interactive' ? '#fff' : theme.text}
+            />
+            <Text
+              style={[
+                styles.htmlModeText,
+                { color: htmlMode === 'interactive' ? '#fff' : theme.text },
+              ]}
+            >
+              {htmlMode === 'interactive' ? 'HTML Viewer' : 'Safe Reader'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
       {/* Overflow popover menu */}
       <Modal
@@ -631,6 +683,29 @@ const styles = StyleSheet.create({
   },
   fontBtnText: {
     fontSize: 13.5,
+    fontWeight: '700',
+  },
+  modeBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  modeBarWithChip: {
+    paddingRight: 16,
+  },
+  modeControlWrap: {
+    flex: 1,
+  },
+  htmlModeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    minHeight: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  htmlModeText: {
+    fontSize: 12,
     fontWeight: '700',
   },
   popoverOverlay: {

@@ -45,7 +45,7 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
       const db = getDB();
       const [folders, notes, files, breadcrumb] = await Promise.all([
         db.getFolders(id),
-        db.getNotes(id),
+        db.getNoteSummaries(id),
         db.getFiles(id),
         id ? db.getFolderPath(id) : Promise.resolve([]),
       ]);

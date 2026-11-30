@@ -3,10 +3,15 @@ import {
   renderNoteBody,
   renderCommentToHtml,
   extractTocFromHtml,
-  computeNoteStats,
+  computeNoteStatsFromHtml,
+  stripBodyTags,
+  type NoteStats,
 } from '../domain/markdown';
 import type { Theme } from '../theme';
+import type { TocHeading } from './bridge';
 import { buildReaderScript } from './reader-script';
+
+export type HtmlViewerMode = 'reader' | 'interactive';
 
 export interface RenderNoteOptions {
   fontSize?: number;
@@ -15,6 +20,15 @@ export interface RenderNoteOptions {
   includeScript?: boolean;
   includeHeaderStats?: boolean;
   highlights?: Highlight[];
+  htmlMode?: HtmlViewerMode;
+}
+
+export interface PreparedRenderedNote {
+  html: string;
+  bodyHtml: string;
+  headings: TocHeading[];
+  plainText: string;
+  stats: NoteStats;
 }
 
 export function themeToCssVars(theme: Theme): Record<string, string> {
@@ -50,15 +64,185 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function stripExternalNetworkLoaders(rawHtml: string): string {
+  return rawHtml
+    .replace(
+      /<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi,
+      '',
+    )
+    .replace(
+      /<script\b[^>]*\bsrc\s*=\s*["']?(?:https?:|\/\/)[^>]*>[\s\S]*?<\/script>/gi,
+      '',
+    )
+    .replace(
+      /<link\b[^>]*\bhref\s*=\s*["']?(?:https?:|\/\/)[^>]*>/gi,
+      '',
+    )
+    .replace(
+      /<iframe\b[^>]*\bsrc\s*=\s*["']?(?:https?:|\/\/)[^>]*>[\s\S]*?<\/iframe>/gi,
+      '',
+    )
+    .replace(
+      /<img\b([^>]*?)\bsrc\s*=\s*["']?(?:https?:|\/\/)[^"'\s>]*["']?([^>]*)>/gi,
+      '',
+    );
+}
+
+function buildInteractiveBridgeScript(initialScrollRatio = 0): string {
+  const safeRatio = Number.isFinite(initialScrollRatio)
+    ? Math.max(0, Math.min(1, initialScrollRatio))
+    : 0;
+  return `<script>
+(function () {
+  function postToApp(msg) {
+    var payload = JSON.stringify(msg);
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(payload);
+    } else if (window.parent && window.parent !== window) {
+      window.parent.postMessage(payload, '*');
+    }
+  }
+  function collectHeadings() {
+    var nodes = document.querySelectorAll('h1, h2, h3');
+    var list = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el.id) el.id = 'h-' + i;
+      var level = parseInt(el.tagName.substring(1), 10);
+      var text = (el.textContent || '').trim();
+      if (text) list.push({ id: el.id, level: level, text: text });
+    }
+    return list;
+  }
+  var lastProgress = -1;
+  var lastTs = 0;
+  function emitProgress(force) {
+    var now = Date.now();
+    var st = window.scrollY || document.documentElement.scrollTop || 0;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var p = max > 0 ? Math.max(0, Math.min(1, st / max)) : 0;
+    if (force || now - lastTs >= 140 || Math.abs(p - lastProgress) >= 0.02) {
+      lastProgress = p;
+      lastTs = now;
+      postToApp({ type: 'SCROLL_PROGRESS', progress: p });
+    }
+  }
+  var ticking = false;
+  window.addEventListener('scroll', function () {
+    if (!ticking) {
+      ticking = true;
+      window.requestAnimationFrame(function () {
+        ticking = false;
+        emitProgress(false);
+      });
+    }
+  }, { passive: true });
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    while (t && t.tagName !== 'A') t = t.parentElement;
+    if (!t) return;
+    var href = t.getAttribute('href');
+    if (!href || href.charAt(0) === '#') return;
+    if (/^https?:/i.test(href) || /^mailto:/i.test(href)) {
+      e.preventDefault();
+      postToApp({ type: 'LINK_TAPPED', url: href });
+    }
+  });
+  window.__mindboxReceiveMessage = function (msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === 'SCROLL_TO_HEADING') {
+      var target = document.getElementById(msg.headingId);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (msg.type === 'SET_DIRECTION') {
+      document.documentElement.setAttribute('dir', msg.direction || 'auto');
+    } else if (msg.type === 'SET_FONT_SIZE') {
+      document.documentElement.style.fontSize = String(msg.percent || 100) + '%';
+    }
+  };
+  window.addEventListener('message', function (ev) {
+    try {
+      var data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+      window.__mindboxReceiveMessage(data);
+    } catch (_) {}
+  });
+  function init() {
+    postToApp({ type: 'TOC', headings: collectHeadings() });
+    if (${safeRatio} > 0) {
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      if (max > 0) window.scrollTo(0, Math.round(max * ${safeRatio}));
+    }
+    emitProgress(true);
+    postToApp({ type: 'READY' });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>`;
+}
+
 /**
- * Renders a note into a complete offline HTML page styled with CSS variables
- * so theme, font size, direction, and highlights update instantly without reload.
+ * Renders a self-contained HTML file as a faithful offline Interactive HTML Viewer page
+ * with strict network-blocking CSP (no remote scripts/images/connections allowed).
  */
-export function renderNoteToHTML(
+export function renderInteractiveHtmlDocument(
+  note: Pick<Note, 'title' | 'content'>,
+  options: Pick<RenderNoteOptions, 'initialScrollRatio' | 'includeScript'> = {},
+): string {
+  const cspMeta =
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; font-src data:;" />';
+  const stripped = stripExternalNetworkLoaders(note.content || '');
+  const bridge =
+    options.includeScript === false
+      ? ''
+      : buildInteractiveBridgeScript(options.initialScrollRatio ?? 0);
+
+  if (/<html\b/i.test(stripped)) {
+    let out = /<head\b[^>]*>/i.test(stripped)
+      ? stripped.replace(/<head\b([^>]*)>/i, `<head$1>\n  ${cspMeta}`)
+      : stripped.replace(
+          /<html\b([^>]*)>/i,
+          `<html$1>\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  ${cspMeta}\n</head>`,
+        );
+    if (bridge) {
+      out = /<\/body>/i.test(out)
+        ? out.replace(/<\/body>/i, `${bridge}\n</body>`)
+        : `${out}\n${bridge}`;
+    }
+    return out;
+  }
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  ${cspMeta}
+  <title>${escapeHtml(note.title || 'HTML Note')}</title>
+</head>
+<body>
+${stripped}
+${bridge}
+</body>
+</html>`;
+}
+
+/**
+ * Single-pass helper that renders note body once and derives full Reader HTML, TOC headings,
+ * plain text for highlight matching, and stats without repeating sanitization/parsing.
+ */
+export function prepareRenderedNoteHtml(
   note: Pick<Note, 'title' | 'format' | 'content'>,
   theme: Theme,
   options: RenderNoteOptions = {},
-): string {
+): PreparedRenderedNote {
+  if (note.format === 'html' && options.htmlMode === 'interactive') {
+    const html = renderInteractiveHtmlDocument(note, options);
+    const headings = extractTocFromHtml(note.content || '');
+    const plainText = stripBodyTags(note.content || '');
+    const stats = computeNoteStatsFromHtml(note.content || '', headings.length);
+    return { html, bodyHtml: note.content || '', headings, plainText, stats };
+  }
+
   const fontSize = options.fontSize ?? 100;
   const direction = options.direction ?? 'auto';
   const includeScript = options.includeScript ?? true;
@@ -72,7 +256,8 @@ export function renderNoteToHTML(
 
   const bodyHtml = renderNoteBody(note);
   const headings = extractTocFromHtml(bodyHtml);
-  const stats = computeNoteStats(note);
+  const plainText = stripBodyTags(bodyHtml);
+  const stats = computeNoteStatsFromHtml(bodyHtml, headings.length);
 
   const enrichedHighlights = (options.highlights ?? []).map((h) => ({
     ...h,
@@ -103,7 +288,7 @@ export function renderNoteToHTML(
   const dirAttr =
     direction === 'rtl' || direction === 'ltr' ? ` dir="${direction}"` : ' dir="auto"';
 
-  return `<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html${dirAttr}>
 <head>
   <meta charset="utf-8" />
@@ -299,7 +484,8 @@ ${rootVarsCss}
     tr:last-child td { border-bottom: none; }
     th { background: var(--panel); font-weight: 700; }
     hr { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
-    img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 10px auto; }
+    img, svg { max-width: 100%; height: auto; }
+    img { border-radius: 8px; display: block; margin: 10px auto; }
     details { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
     summary { cursor: pointer; font-weight: 600; }
     .empty { color: var(--muted); font-style: italic; }
@@ -413,4 +599,18 @@ ${rootVarsCss}
   ${includeScript ? `<script>\n${buildReaderScript(initialScrollRatio, highlightsJson)}\n</script>` : ''}
 </body>
 </html>`;
+
+  return { html, bodyHtml, headings, plainText, stats };
+}
+
+/**
+ * Renders a note into a complete offline HTML page styled with CSS variables
+ * so theme, font size, direction, and highlights update instantly without reload.
+ */
+export function renderNoteToHTML(
+  note: Pick<Note, 'title' | 'format' | 'content'>,
+  theme: Theme,
+  options: RenderNoteOptions = {},
+): string {
+  return prepareRenderedNoteHtml(note, theme, options).html;
 }

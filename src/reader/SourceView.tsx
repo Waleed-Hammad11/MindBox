@@ -1,5 +1,5 @@
-import React from 'react';
-import { ScrollView, Text, Platform, StyleSheet } from 'react-native';
+import React, { useMemo } from 'react';
+import { FlatList, Text, Platform, StyleSheet } from 'react-native';
 import type { Direction } from '../data/types';
 import { useTheme } from '../theme';
 import { resolveEditorDirection } from '../editor/direction';
@@ -10,38 +10,52 @@ interface SourceViewProps {
   direction: Direction;
 }
 
+const CHUNK_LINES = 40;
+const MAX_LINE_CHARS = 8000;
+
 export function SourceView({
   content,
   fontSize,
   direction,
 }: SourceViewProps) {
   const theme = useTheme();
-  const resolvedDir = resolveEditorDirection(direction, content);
+  const resolvedDir = resolveEditorDirection(direction, content.slice(0, 2000));
   const scaledSize = Math.round((14.5 * fontSize) / 100);
-  const lines = (content || '(Empty note)').split('\n');
 
-  const getLineColor = (line: string) => {
-    if (/^#\s/.test(line)) return theme.h1;
-    if (/^##\s/.test(line)) return theme.h2;
-    if (/^###\s/.test(line)) return theme.h3;
-    if (/^####\s/.test(line)) return theme.h4;
-    if (/^>\s/.test(line)) return theme.muted;
-    return theme.text;
-  };
+  const chunks = useMemo(() => {
+    const raw = content || '(Empty note)';
+    const lines = raw.split('\n');
+    const out: Array<{ key: string; text: string }> = [];
+    for (let i = 0; i < lines.length; i += CHUNK_LINES) {
+      const slice = lines
+        .slice(i, i + CHUNK_LINES)
+        .map((line) =>
+          line.length > MAX_LINE_CHARS
+            ? `${line.slice(0, MAX_LINE_CHARS)} …[long line]`
+            : line,
+        );
+      out.push({ key: `c-${i}`, text: slice.join('\n') });
+    }
+    return out;
+  }, [content]);
 
   return (
-    <ScrollView
+    <FlatList
+      data={chunks}
+      keyExtractor={(item) => item.key}
       style={[styles.container, { backgroundColor: theme.background }]}
       contentContainerStyle={styles.content}
-    >
-      {lines.map((line, i) => (
+      initialNumToRender={10}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      renderItem={({ item }) => (
         <Text
-          key={i}
           selectable
           style={[
             styles.source,
             {
-              color: getLineColor(line),
+              color: theme.text,
               fontSize: scaledSize,
               lineHeight: Math.round(scaledSize * 1.65),
               textAlign: resolvedDir === 'rtl' ? 'right' : 'left',
@@ -49,10 +63,10 @@ export function SourceView({
             },
           ]}
         >
-          {line.length > 0 ? line : ' '}
+          {item.text.length > 0 ? item.text : ' '}
         </Text>
-      ))}
-    </ScrollView>
+      )}
+    />
   );
 }
 

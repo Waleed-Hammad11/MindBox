@@ -191,24 +191,32 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
   }
 
   var selTimer = null;
+  var hadSelection = false;
   function handleSelectionCheck() {
     if (selTimer) clearTimeout(selTimer);
     selTimer = setTimeout(function () {
       var sel = window.getSelection();
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-        postToApp({ type: 'SELECTION_CLEARED' });
+        if (hadSelection) {
+          hadSelection = false;
+          postToApp({ type: 'SELECTION_CLEARED' });
+        }
         return;
       }
       var range = sel.getRangeAt(0);
       var exact = range.toString();
       if (!exact || !exact.trim()) {
-        postToApp({ type: 'SELECTION_CLEARED' });
+        if (hadSelection) {
+          hadSelection = false;
+          postToApp({ type: 'SELECTION_CLEARED' });
+        }
         return;
       }
       var root = getContentRoot();
       if (!root || !root.contains(range.commonAncestorContainer)) {
         return;
       }
+      hadSelection = true;
       var rect = range.getBoundingClientRect();
       var ctx = getSelectionContext(range);
       postToApp({

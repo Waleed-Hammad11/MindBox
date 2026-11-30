@@ -108,7 +108,7 @@ export function FolderBrowser({
     const allFolderIds = [folder.id, ...subIds];
 
     const [notesArrays, filesArrays] = await Promise.all([
-      Promise.all(allFolderIds.map((fid) => db.getNotes(fid))),
+      Promise.all(allFolderIds.map((fid) => db.getNoteSummaries(fid))),
       Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
     ]);
     const allNotes = notesArrays.flat();

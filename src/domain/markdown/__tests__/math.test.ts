@@ -62,5 +62,13 @@ Budget range is $500/$300 or ($50, $100).
 
     const htmlMath = renderMathInHtml('<p>Condition $x &lt; 5$ holds.</p>');
     expect(htmlMath).toContain('<span class="math-inline" dir="ltr">x &lt; 5</span>');
+
+    const htmlProtected = renderMathInHtml(
+      '<style>.x::before { content: "$a$"; }</style><svg><text>$y^2$</text></svg><div data-val="$k$">$z^2$</div>',
+    );
+    expect(htmlProtected).toContain('content: "$a$"');
+    expect(htmlProtected).toContain('<svg><text>$y^2$</text></svg>');
+    expect(htmlProtected).toContain('data-val="$k$"');
+    expect(htmlProtected).toContain('<span class="math-inline" dir="ltr">z<sup>2</sup></span>');
   });
 });
