@@ -6,6 +6,7 @@ on:
       - main
     paths-ignore:
       - 'docs/**'
+      - 'screenshots/**'
       - '*.md'
   workflow_dispatch:
 
