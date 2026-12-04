@@ -4,6 +4,7 @@ import {
   toggleLinePrefix,
   toggleNumberedList,
   insertLink,
+  insertImage,
   applyToolbarAction,
   toggleMarkdownTask,
 } from '../transforms';
@@ -70,6 +71,34 @@ describe('Editor toolbar text transforms', () => {
 
     const atCursor = insertLink('', { start: 0, end: 0 });
     expect(atCursor.content).toBe('[link text](https://)');
+  });
+
+  it('inserts Markdown images cleanly inline or on new lines with proper alt & cursor', () => {
+    // Empty document + concrete URL places cursor after inserted image
+    const concrete = insertImage('', { start: 0, end: 0 }, 'mindbox-img://abc.png', '  Diagram  ');
+    expect(concrete.content).toBe('![Diagram](mindbox-img://abc.png)');
+    expect(concrete.selection).toEqual({
+      start: concrete.content.length,
+      end: concrete.content.length,
+    });
+
+    // Surrounded by non-empty text inserts clean line breaks
+    const surrounded = insertImage('BeforeAfter', { start: 6, end: 6 }, 'mindbox-img://x.jpg');
+    expect(surrounded.content).toBe('Before\n![image description](mindbox-img://x.jpg)\nAfter');
+    expect(surrounded.selection).toEqual({ start: 48, end: 48 });
+
+    // On an empty line between lines inserts inline without extra blank lines
+    const emptyLine = insertImage('Before\n\nAfter', { start: 7, end: 7 }, 'mindbox-img://y.webp', 'Chart');
+    expect(emptyLine.content).toBe('Before\n![Chart](mindbox-img://y.webp)\nAfter');
+
+    // Uses selected text as alt when altText is omitted
+    const selectedAlt = insertImage('circuit', { start: 0, end: 7 }, 'mindbox-img://z.png');
+    expect(selectedAlt.content).toBe('![circuit](mindbox-img://z.png)');
+
+    // Toolbar fallback inserts template URL and selects alt text
+    const template = applyToolbarAction('image', 'Hello', { start: 5, end: 5 });
+    expect(template.content).toBe('Hello\n![image description](https://)');
+    expect(template.selection).toEqual({ start: 8, end: 25 });
   });
 });
 

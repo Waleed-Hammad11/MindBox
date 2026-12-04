@@ -1,21 +1,30 @@
 import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  View,
-  TextInput,
-  Text,
-  TouchableOpacity,
-  KeyboardAvoidingView,
+  FlatList,
   Keyboard,
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Feather } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../../src/theme';
-import { useNoteStore, useSettingsStore } from '../../../src/state';
+import { getDB, useNoteStore, useSettingsStore } from '../../../src/state';
+import type { FolderFile } from '../../../src/data/types';
+import { formatFileSize, stripFileExtension } from '../../../src/data/file-storage';
+import {
+  pickMarkdownImageAsset,
+  saveMarkdownImageFromUri,
+} from '../../../src/data/markdown-images';
 import { useToast } from '../../../src/hooks/useToast';
 import {
   ActionMenu,
@@ -38,6 +47,7 @@ import {
   canRedo,
   applyToolbarAction,
   continueListOnEnter,
+  insertImage,
   resolveEditorDirection,
   EditorToolbar,
   EditorPreview,
@@ -52,6 +62,8 @@ type EditorMode = 'edit' | 'preview';
 export default function EditorScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
 
@@ -73,6 +85,10 @@ export default function EditorScreen() {
   const [prevId, setPrevId] = useState(id);
   const [mode, setMode] = useState<EditorMode>('edit');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [imageMenuOpen, setImageMenuOpen] = useState(false);
+  const [savedImagesOpen, setSavedImagesOpen] = useState(false);
+  const [savedImages, setSavedImages] = useState<FolderFile[]>([]);
+  const [insertingImage, setInsertingImage] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
   const [history, setHistory] = useState<HistoryState>(() => createHistory(''));
@@ -203,13 +219,13 @@ export default function EditorScreen() {
     scheduleHistoryPush(nextText);
   };
 
-  const handleToolbarAction = (action: ToolbarAction) => {
-    const currentContent = useNoteStore.getState().note?.content ?? note?.content;
-    if (currentContent === undefined) return;
-    const prevSelection = selectionRef.current;
-    const result = applyToolbarAction(action, currentContent, prevSelection);
+  const commitTransformResult = (
+    prevContent: string,
+    prevSelection: TextSelection,
+    result: { content: string; selection: TextSelection },
+  ) => {
     commitImmediateHistory(
-      currentContent,
+      prevContent,
       prevSelection,
       result.content,
       result.selection,
@@ -218,6 +234,95 @@ export default function EditorScreen() {
     updateContent(result.content);
     bodyInputRef.current?.focus();
     applyNativeSelection(result.selection);
+  };
+
+  const handleInsertImageRef = (imageUrl: string, altText?: string) => {
+    const currentContent = useNoteStore.getState().note?.content ?? note?.content;
+    if (currentContent === undefined) return;
+    const prevSelection = selectionRef.current;
+    const result = insertImage(currentContent, prevSelection, imageUrl, altText);
+    commitTransformResult(currentContent, prevSelection, result);
+  };
+
+  const handlePickDeviceImage = async () => {
+    if (insertingImage) return;
+    setInsertingImage(true);
+    try {
+      const picked = await pickMarkdownImageAsset();
+      if (!picked) return;
+      const imgRef = await saveMarkdownImageFromUri(
+        picked.uri,
+        picked.name,
+        picked.mimeType,
+      );
+      const caption = stripFileExtension(picked.name) || 'image';
+      handleInsertImageRef(imgRef, caption);
+      showToast('Inserted image', { tone: 'success' });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to insert image', {
+        tone: 'error',
+      });
+    } finally {
+      setInsertingImage(false);
+    }
+  };
+
+  const handleOpenSavedImages = async () => {
+    try {
+      const db = getDB();
+      const allFolders = await db.getAllFolders();
+      const fileBatches = await Promise.all([
+        db.getFiles(null),
+        ...allFolders.map((folder) => db.getFiles(folder.id)),
+      ]);
+      const imageFiles = fileBatches
+        .flat()
+        .filter((f) => f.fileKind === 'image')
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      if (imageFiles.length === 0) {
+        showToast('No image files in MindBox yet', { tone: 'info' });
+        return;
+      }
+      setSavedImages(imageFiles);
+      setSavedImagesOpen(true);
+    } catch {
+      showToast('Unable to load saved images', { tone: 'error' });
+    }
+  };
+
+  const handleSelectSavedImage = async (fileItem: FolderFile) => {
+    if (insertingImage) return;
+    setInsertingImage(true);
+    setSavedImagesOpen(false);
+    try {
+      const imgRef = await saveMarkdownImageFromUri(
+        fileItem.localUri,
+        fileItem.name,
+        fileItem.mimeType,
+      );
+      const caption = stripFileExtension(fileItem.name) || 'image';
+      handleInsertImageRef(imgRef, caption);
+      showToast('Inserted image', { tone: 'success' });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to insert image', {
+        tone: 'error',
+      });
+    } finally {
+      setInsertingImage(false);
+    }
+  };
+
+  const handleToolbarAction = (action: ToolbarAction) => {
+    if (action === 'image') {
+      Keyboard.dismiss();
+      setImageMenuOpen(true);
+      return;
+    }
+    const currentContent = useNoteStore.getState().note?.content ?? note?.content;
+    if (currentContent === undefined) return;
+    const prevSelection = selectionRef.current;
+    const result = applyToolbarAction(action, currentContent, prevSelection);
+    commitTransformResult(currentContent, prevSelection, result);
   };
 
   const handleUndo = () => {
@@ -467,9 +572,12 @@ export default function EditorScreen() {
       <View
         style={[
           styles.header,
+          isLandscape && styles.headerCompact,
           {
             backgroundColor: theme.panel,
-            paddingTop: Math.max(8, insets.top + 4),
+            paddingTop: isLandscape
+              ? Math.max(4, insets.top + 2)
+              : Math.max(8, insets.top + 4),
             paddingLeft: Math.max(12, insets.left + 8),
             paddingRight: Math.max(12, insets.right + 8),
           },
@@ -697,6 +805,92 @@ export default function EditorScreen() {
         }
       />
 
+      <ActionMenu
+        visible={imageMenuOpen}
+        title="Insert Image"
+        onClose={() => setImageMenuOpen(false)}
+        items={[
+          {
+            label: 'Pick from Gallery / Files',
+            icon: 'image',
+            onPress: () => void handlePickDeviceImage(),
+          },
+          {
+            label: 'Choose from Saved Study Images',
+            icon: 'folder',
+            onPress: () => void handleOpenSavedImages(),
+          },
+          {
+            label: 'Insert Image Markdown Syntax',
+            icon: 'code',
+            onPress: () => {
+              const currentContent =
+                useNoteStore.getState().note?.content ?? note?.content;
+              if (currentContent === undefined) return;
+              const prevSelection = selectionRef.current;
+              const result = applyToolbarAction(
+                'image',
+                currentContent,
+                prevSelection,
+              );
+              commitTransformResult(currentContent, prevSelection, result);
+            },
+          },
+        ]}
+      />
+
+      <Modal
+        visible={savedImagesOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSavedImagesOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+              <Text style={[styles.modalTitle, { color: theme.text }]}>
+                Saved Study Images
+              </Text>
+              <TouchableOpacity
+                onPress={() => setSavedImagesOpen(false)}
+                style={styles.modalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close saved images"
+              >
+                <Feather name="x" size={18} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+            <FlatList
+              data={savedImages}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.savedImgRow, { borderBottomColor: theme.border }]}
+                  onPress={() => void handleSelectSavedImage(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Insert ${item.name}`}
+                >
+                  <Feather name="image" size={17} color={theme.accent} />
+                  <View style={styles.savedImgInfo}>
+                    <Text style={[styles.savedImgName, { color: theme.text }]} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={[styles.savedImgMeta, { color: theme.muted }]}>
+                      {`${item.extension.replace(/^\./, '').toUpperCase()} · ${formatFileSize(item.sizeBytes)}`}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
+
       <ShareSheet
         visible={shareOpen}
         payload={{
@@ -728,6 +922,62 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingBottom: 6,
+  },
+  headerCompact: {
+    paddingBottom: 2,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    maxHeight: '72%',
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  modalTitle: {
+    fontSize: 15.5,
+    fontWeight: '700',
+  },
+  modalCloseBtn: {
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedImgRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  savedImgInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  savedImgName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  savedImgMeta: {
+    fontSize: 12,
+    marginTop: 2,
   },
   fallbackHeader: {
     flexDirection: 'row',

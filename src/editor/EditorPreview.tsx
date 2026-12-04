@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet } from 'react-native';
 import type { Direction, Note } from '../data/types';
+import { useResolvedNote } from '../data/markdown-images';
 import { useTheme } from '../theme';
 import { renderNoteToHTML } from '../reader/template';
 import { WebContentFrame } from '../files/WebContentFrame';
@@ -13,16 +14,17 @@ interface EditorPreviewProps {
 
 export function EditorPreview({ note, fontSize, direction }: EditorPreviewProps) {
   const theme = useTheme();
+  const resolvedNote = useResolvedNote(note) ?? note;
 
   const html = useMemo(
     () =>
-      renderNoteToHTML(note, theme, {
+      renderNoteToHTML(resolvedNote, theme, {
         fontSize,
         direction,
         includeScript: false,
         includeHeaderStats: false,
       }),
-    [note, theme, fontSize, direction],
+    [resolvedNote, theme, fontSize, direction],
   );
 
   return (

@@ -3,7 +3,7 @@
     "name": "MindBox",
     "slug": "MindBox",
     "scheme": "mindbox",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.mindbox.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "intentFilters": [
         {
           "action": "SEND",

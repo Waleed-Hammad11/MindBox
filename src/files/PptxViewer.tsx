@@ -22,13 +22,14 @@ import { WebContentFrame } from './WebContentFrame';
 
 interface PptxViewerProps {
   file: FolderFile;
+  onScrollY?: (scrollY: number) => void;
 }
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
 
-function PptxViewerInner({ file }: PptxViewerProps) {
+function PptxViewerInner({ file, onScrollY }: PptxViewerProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -434,6 +435,7 @@ function PptxViewerInner({ file }: PptxViewerProps) {
           html={html}
           title={deck.title}
           allowScripts={false}
+          onScrollY={viewMode === 'scroll' ? onScrollY : undefined}
           style={styles.webFrame}
         />
       </View>
@@ -502,8 +504,8 @@ function PptxViewerInner({ file }: PptxViewerProps) {
   );
 }
 
-export function PptxViewer({ file }: PptxViewerProps) {
-  return <PptxViewerInner key={file.id} file={file} />;
+export function PptxViewer({ file, onScrollY }: PptxViewerProps) {
+  return <PptxViewerInner key={file.id} file={file} onScrollY={onScrollY} />;
 }
 
 const styles = StyleSheet.create({

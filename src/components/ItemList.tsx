@@ -45,6 +45,7 @@ interface ItemListProps {
   onEmptyPrimaryAction?: () => void;
   emptySecondaryLabel?: string;
   onEmptySecondaryAction?: () => void;
+  onScrollY?: (scrollY: number) => void;
 }
 
 export function ItemList({
@@ -68,6 +69,7 @@ export function ItemList({
   onEmptyPrimaryAction,
   emptySecondaryLabel,
   onEmptySecondaryAction,
+  onScrollY,
 }: ItemListProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -130,6 +132,7 @@ export function ItemList({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={styles.filterScroll}
           contentContainerStyle={[
             styles.filterScrollContent,
             {
@@ -253,6 +256,12 @@ export function ItemList({
         ) : undefined
       }
       contentContainerStyle={[styles.list, { paddingBottom: 96 + insets.bottom }]}
+      onScroll={
+        onScrollY
+          ? (e) => onScrollY(Math.max(0, e.nativeEvent.contentOffset.y))
+          : undefined
+      }
+      scrollEventThrottle={16}
       refreshing={refreshing}
       onRefresh={onRefresh}
     />
@@ -262,6 +271,10 @@ export function ItemList({
 const styles = StyleSheet.create({
   list: {
     flexGrow: 1,
+  },
+  filterScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
   },
   filterScrollContent: {
     paddingTop: 12,

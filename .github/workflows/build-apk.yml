@@ -169,14 +169,20 @@ jobs:
         if: github.event_name != 'pull_request'
         id: verify
         shell: bash
+        env:
+          EXPECTED_CERT: 9b8d0640a2466bf517ae34c118d6a68d5bdbbf585a6fc4e130fe272582c39fc9
         run: |
-          apksigner verify --verbose --print-certs MindBox.apk
+          apksigner verify --verbose --print-certs MindBox.apk | tee "$RUNNER_TEMP/apksigner.txt"
+          grep -F "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/apksigner.txt"
+          grep -F "Verified using v3 scheme (APK Signature Scheme v3): true" "$RUNNER_TEMP/apksigner.txt"
+          grep -F "certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/apksigner.txt"
           zipalign -c -P 16 4 MindBox.apk
           unzip -tq MindBox.apk
           unzip -l MindBox.apk | grep -F "lib/arm64-v8a/libreactnative.so"
           unzip -l MindBox.apk | grep -F "lib/armeabi-v7a/libreactnative.so"
           unzip -l MindBox.apk | grep -F "assets/index.android.bundle"
           aapt2 dump badging MindBox.apk | sed -n '1,40p'
+          aapt2 dump badging MindBox.apk | grep -F "versionCode='${{ steps.meta.outputs.version_code }}'"
           sha256=$(sha256sum MindBox.apk | cut -d ' ' -f 1)
           echo "SHA256: $sha256"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
@@ -310,3 +316,25 @@ jobs:
             MindBox.apk
           make_latest: true
           fail_on_unmatched_files: true
+
+      - name: Verify published APK asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.build-apk.outputs.sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/published"
+          for attempt in 1 2 3 4 5; do
+            if gh release download latest-apk --repo "$GITHUB_REPOSITORY" --pattern MindBox.apk --dir "$RUNNER_TEMP/published" --clobber; then
+              break
+            fi
+            sleep 5
+          done
+          published="$RUNNER_TEMP/published/MindBox.apk"
+          echo "$EXPECTED_SHA256  $published" | sha256sum --check
+          unzip -tq "$published"
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$build_tools/apksigner" verify --verbose "$published" | grep -F "Verifies"
+          "$build_tools/aapt2" dump badging "$published" | grep -F "versionCode='${{ needs.build-apk.outputs.version_code }}'"
+          unzip -l "$published" | grep -F "lib/arm64-v8a/libreactnative.so"
+          unzip -l "$published" | grep -F "lib/armeabi-v7a/libreactnative.so"

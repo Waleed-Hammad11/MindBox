@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Print from 'expo-print';
 import type { Direction, Highlight, Note } from '../data/types';
+import { resolveMarkdownImageRefs } from '../data/markdown-images';
 import {
   htmlToReadableText,
   shareFileToTarget,
@@ -174,6 +175,16 @@ export async function exportNoteAsMarkdown(
   );
 }
 
+async function resolveNoteForHtmlExport<
+  T extends Pick<Note, 'title' | 'format' | 'content'>,
+>(note: T): Promise<T> {
+  if (note.format !== 'markdown') return note;
+  const resolvedContent = await resolveMarkdownImageRefs(note.content);
+  return resolvedContent === note.content
+    ? note
+    : { ...note, content: resolvedContent };
+}
+
 /**
  * Export a self-contained offline HTML document with theme, highlights, and print styles.
  */
@@ -188,7 +199,8 @@ export async function exportNoteAsHtml(
   } = {},
 ): Promise<ShareOutcome> {
   const filename = `${sanitizeFilename(note.title)}.html`;
-  const html = renderNoteToHTML(note, theme, {
+  const resolvedNote = await resolveNoteForHtmlExport(note);
+  const html = renderNoteToHTML(resolvedNote, theme, {
     fontSize: options.fontSize ?? 100,
     direction: options.direction ?? 'auto',
     highlights: options.highlights ?? [],
@@ -217,7 +229,8 @@ export async function exportNoteAsPdf(
     target?: ShareTarget | null;
   } = {},
 ): Promise<ShareOutcome> {
-  const html = renderNoteToHTML(note, theme, {
+  const resolvedNote = await resolveNoteForHtmlExport(note);
+  const html = renderNoteToHTML(resolvedNote, theme, {
     fontSize: options.fontSize ?? 100,
     direction: options.direction ?? 'auto',
     highlights: options.highlights ?? [],

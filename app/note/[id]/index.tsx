@@ -31,6 +31,8 @@ import {
   getDB,
 } from '../../../src/state';
 import { useToast } from '../../../src/hooks/useToast';
+import { useAutoHideHeader } from '../../../src/hooks/useAutoHideHeader';
+import { useResolvedNote } from '../../../src/data/markdown-images';
 import {
   extractSectionMarkdown,
   renderCommentToHtml,
@@ -50,6 +52,7 @@ import {
   buildQuoteShareText,
 } from '../../../src/data/share-outgoing';
 import {
+  CollapsibleHeader,
   ConfirmDialog,
   MovePicker,
   ShareSheet,
@@ -217,6 +220,26 @@ export default function ReaderScreen() {
         : retainedNote && retainedNote.id === id
           ? retainedNote
           : null;
+  const resolvedRenderNote = useResolvedNote(activeNote);
+
+  const hasReaderOverlay =
+    tocVisible ||
+    notesVisible ||
+    moveOpen ||
+    deleteOpen ||
+    sharePayload !== null ||
+    selection !== null ||
+    editingHighlight !== null ||
+    commentEditorTarget !== null ||
+    pendingLink !== null;
+
+  const { headerHidden, onScrollY, resetHeader } = useAutoHideHeader({
+    hasOpenOverlay: hasReaderOverlay,
+  });
+  const onScrollYRef = useRef(onScrollY);
+  useEffect(() => {
+    onScrollYRef.current = onScrollY;
+  }, [onScrollY]);
 
   const webViewRef = useRef<ReaderWebViewHandle | null>(null);
   const webViewReadyRef = useRef(false);
@@ -366,7 +389,7 @@ export default function ReaderScreen() {
 
   const activeId = activeNote?.id;
   const activeTitle = activeNote?.title ?? '';
-  const activeContent = activeNote?.content ?? '';
+  const activeContent = resolvedRenderNote?.content ?? activeNote?.content ?? '';
   const activeFormat = activeNote?.format;
 
   // Single-pass note preparation cached across Original/Reading <-> Source toggles and unchanged Edit -> Back.
@@ -731,6 +754,9 @@ export default function ReaderScreen() {
           latestScrollRef.current = msg.progress;
           activeScrollRatioRef.current = msg.progress;
           setProgress(msg.progress);
+          if (typeof msg.scrollY === 'number') {
+            onScrollYRef.current(msg.scrollY);
+          }
           const noteId = latestIdRef.current;
           if (noteId) {
             if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
@@ -1089,58 +1115,62 @@ export default function ReaderScreen() {
           { backgroundColor: theme.background, paddingBottom: insets.bottom },
         ]}
       >
-        <ReaderTopBar
-          title={activeNote.title}
-          progress={progress}
-          viewMode={viewMode}
-          onToggleViewMode={(m) => {
-            setSelection(null);
-            setRenderError(null);
-            if (m === 'source') {
-              webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
+        <CollapsibleHeader hidden={headerHidden}>
+          <ReaderTopBar
+            title={activeNote.title}
+            progress={progress}
+            viewMode={viewMode}
+            onToggleViewMode={(m) => {
+              resetHeader();
+              setSelection(null);
+              setRenderError(null);
+              if (m === 'source') {
+                webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
+              }
+              setViewMode(m);
+            }}
+            isHtmlNote={activeNote.format === 'html'}
+            htmlMode={htmlMode}
+            onChangeHtmlMode={(nextMode) => {
+              resetHeader();
+              webViewReadyRef.current = false;
+              setSelection(null);
+              setRenderError(null);
+              setHtmlMode(nextMode);
+            }}
+            sourceLineCount={sourceLineCount}
+            onBack={() => router.back()}
+            onOpenToc={() => setTocVisible(true)}
+            highlightCount={highlights.length}
+            onOpenNotes={() => setNotesVisible(true)}
+            onEdit={() => router.push(`/note/${activeNote.id}/edit`)}
+            onMoveNote={() => setMoveOpen(true)}
+            onDeleteNote={() => setDeleteOpen(true)}
+            fontSize={fontSize}
+            onFontSmaller={() => void setFontSize(fontSize - 10)}
+            onFontReset={() => void setFontSize(100)}
+            onFontBigger={() => void setFontSize(fontSize + 10)}
+            direction={direction}
+            onCycleDirection={handleCycleDirection}
+            onSelectDirection={(dir) => void setDirection(dir)}
+            themeMode={themeMode}
+            onSelectTheme={(mode) => void setTheme(mode)}
+            onCopyMarkdown={() => void handleCopyMarkdown()}
+            onCopySource={() => void handleCopyRawSource()}
+            onShare={() =>
+              setSharePayload({
+                kind: 'note',
+                note: activeNote,
+                highlights,
+                fontSize,
+                direction,
+              })
             }
-            setViewMode(m);
-          }}
-          isHtmlNote={activeNote.format === 'html'}
-          htmlMode={htmlMode}
-          onChangeHtmlMode={(nextMode) => {
-            webViewReadyRef.current = false;
-            setSelection(null);
-            setRenderError(null);
-            setHtmlMode(nextMode);
-          }}
-          sourceLineCount={sourceLineCount}
-          onBack={() => router.back()}
-          onOpenToc={() => setTocVisible(true)}
-          highlightCount={highlights.length}
-          onOpenNotes={() => setNotesVisible(true)}
-          onEdit={() => router.push(`/note/${activeNote.id}/edit`)}
-          onMoveNote={() => setMoveOpen(true)}
-          onDeleteNote={() => setDeleteOpen(true)}
-          fontSize={fontSize}
-          onFontSmaller={() => void setFontSize(fontSize - 10)}
-          onFontReset={() => void setFontSize(100)}
-          onFontBigger={() => void setFontSize(fontSize + 10)}
-          direction={direction}
-          onCycleDirection={handleCycleDirection}
-          onSelectDirection={(dir) => void setDirection(dir)}
-          themeMode={themeMode}
-          onSelectTheme={(mode) => void setTheme(mode)}
-          onCopyMarkdown={() => void handleCopyMarkdown()}
-          onCopySource={() => void handleCopyRawSource()}
-          onShare={() =>
-            setSharePayload({
-              kind: 'note',
-              note: activeNote,
-              highlights,
-              fontSize,
-              direction,
-            })
-          }
-          onExportMarkdown={() => void handleExportMarkdown()}
-          onExportHtml={() => void handleExportHtml()}
-          onExportPdf={() => void handleExportPdf()}
-        />
+            onExportMarkdown={() => void handleExportMarkdown()}
+            onExportHtml={() => void handleExportHtml()}
+            onExportPdf={() => void handleExportPdf()}
+          />
+        </CollapsibleHeader>
 
         <View style={styles.viewerStage}>
           {renderError ? (
@@ -1254,6 +1284,7 @@ export default function ReaderScreen() {
                 fontSize={fontSize}
                 direction={direction}
                 onCopyFullSource={handleCopyRawSource}
+                onScrollY={onScrollY}
                 onShareSource={() =>
                   setSharePayload({
                     kind: 'text',

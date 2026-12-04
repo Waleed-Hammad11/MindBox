@@ -18,8 +18,10 @@ import {
   openFileWithExternalApp,
 } from '../../src/data/file-storage';
 import { useToast } from '../../src/hooks/useToast';
+import { useAutoHideHeader } from '../../src/hooks/useAutoHideHeader';
 import {
   ActionMenu,
+  CollapsibleHeader,
   ConfirmDialog,
   InputDialog,
   MovePicker,
@@ -55,6 +57,10 @@ export default function FileViewerScreen() {
   const [moveOpen, setMoveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+
+  const { isLandscape, headerHidden, onScrollY } = useAutoHideHeader({
+    hasOpenOverlay: menuOpen || renameOpen || moveOpen || deleteOpen || shareOpen,
+  });
 
   const shownImportRef = useRef(false);
   const busyRef = useRef(false);
@@ -247,22 +253,22 @@ export default function FileViewerScreen() {
 
   const renderContent = () => {
     if (file.fileKind === 'pdf') {
-      return <PdfViewer file={file} />;
+      return <PdfViewer file={file} onScrollY={onScrollY} />;
     }
     if (file.fileKind === 'image') {
       return <ImageViewer file={file} />;
     }
     if (isCsvOrData) {
-      return <DataFileViewer file={file} />;
+      return <DataFileViewer file={file} onScrollY={onScrollY} />;
     }
     if (file.fileKind === 'powerpoint') {
-      return <PptxViewer file={file} />;
+      return <PptxViewer file={file} onScrollY={onScrollY} />;
     }
     if (file.fileKind === 'word') {
-      return <WordViewer file={file} />;
+      return <WordViewer file={file} onScrollY={onScrollY} />;
     }
     if (file.fileKind === 'excel') {
-      return <XlsxViewer file={file} />;
+      return <XlsxViewer file={file} onScrollY={onScrollY} />;
     }
     return (
       <OfficeFileCard
@@ -283,63 +289,75 @@ export default function FileViewerScreen() {
           { backgroundColor: theme.background, paddingBottom: insets.bottom },
         ]}
       >
-        <View
-          style={[
-            styles.header,
-            {
-              backgroundColor: theme.panel,
-              borderBottomColor: theme.border,
-              paddingTop: Math.max(8, insets.top + 4),
-              paddingLeft: Math.max(6, insets.left),
-              paddingRight: Math.max(6, insets.right),
-            },
-          ]}
-        >
-          <TouchableOpacity
-            onPress={handleGoBack}
-            style={styles.iconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
+        <CollapsibleHeader hidden={headerHidden}>
+          <View
+            style={[
+              styles.header,
+              isLandscape && styles.headerCompact,
+              {
+                backgroundColor: theme.panel,
+                borderBottomColor: theme.border,
+                paddingTop: isLandscape
+                  ? Math.max(4, insets.top + 2)
+                  : Math.max(8, insets.top + 4),
+                paddingLeft: Math.max(6, insets.left),
+                paddingRight: Math.max(6, insets.right),
+              },
+            ]}
           >
-            <Feather name="chevron-left" size={24} color={theme.text} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              onPress={handleGoBack}
+              style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+            >
+              <Feather
+                name="chevron-left"
+                size={isLandscape ? 21 : 24}
+                color={theme.text}
+              />
+            </TouchableOpacity>
 
-          <View style={styles.titleWrap}>
-            <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
-              {file.name}
-            </Text>
-            <Text style={[styles.subtitle, { color: theme.muted }]} numberOfLines={1}>
-              {`${(file.extension || file.fileKind).replace(/^\./, '').toUpperCase()} · ${formatFileSize(file.sizeBytes)}`}
-            </Text>
+            <View style={styles.titleWrap}>
+              <Text
+                style={[styles.title, isLandscape && styles.titleCompact, { color: theme.text }]}
+                numberOfLines={1}
+              >
+                {file.name}
+              </Text>
+              <Text style={[styles.subtitle, { color: theme.muted }]} numberOfLines={1}>
+                {`${(file.extension || file.fileKind).replace(/^\./, '').toUpperCase()} · ${formatFileSize(file.sizeBytes)}`}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              onPress={() => void handleOpenExternal()}
+              style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+              accessibilityRole="button"
+              accessibilityLabel="Open with external app"
+            >
+              <Feather name="external-link" size={19} color={theme.text} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => void handleShare()}
+              style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+              accessibilityRole="button"
+              accessibilityLabel="Share file"
+            >
+              <Feather name="share-2" size={19} color={theme.text} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setMenuOpen(true)}
+              style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+              accessibilityRole="button"
+              accessibilityLabel="More options"
+            >
+              <Feather name="more-vertical" size={20} color={theme.text} />
+            </TouchableOpacity>
           </View>
-
-          <TouchableOpacity
-            onPress={() => void handleOpenExternal()}
-            style={styles.iconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Open with external app"
-          >
-            <Feather name="external-link" size={19} color={theme.text} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => void handleShare()}
-            style={styles.iconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Share file"
-          >
-            <Feather name="share-2" size={19} color={theme.text} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setMenuOpen(true)}
-            style={styles.iconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="More options"
-          >
-            <Feather name="more-vertical" size={20} color={theme.text} />
-          </TouchableOpacity>
-        </View>
+        </CollapsibleHeader>
 
         {renderContent()}
 
@@ -462,11 +480,18 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  headerCompact: {
+    paddingBottom: 5,
+  },
   iconBtn: {
     minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  iconBtnCompact: {
+    minWidth: 38,
+    minHeight: 36,
   },
   titleWrap: {
     flex: 1,
@@ -475,6 +500,9 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: '700',
+  },
+  titleCompact: {
+    fontSize: 14.5,
   },
   subtitle: {
     fontSize: 12,

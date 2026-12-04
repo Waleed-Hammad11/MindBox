@@ -30,6 +30,7 @@ import { OfficeFallbackView } from './OfficeFallbackView';
 
 interface WordViewerProps {
   file: FolderFile;
+  onScrollY?: (scrollY: number) => void;
 }
 
 const MIN_ZOOM = 0.75;
@@ -37,7 +38,7 @@ const MAX_ZOOM = 1.75;
 const ZOOM_STEP = 0.25;
 const SEARCH_DEBOUNCE_MS = 200;
 
-function WordViewerInner({ file }: WordViewerProps) {
+function WordViewerInner({ file, onScrollY }: WordViewerProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -389,6 +390,7 @@ function WordViewerInner({ file }: WordViewerProps) {
         html={rendered.html}
         title={doc.title}
         allowScripts={Boolean(activeAnchorId)}
+        onScrollY={onScrollY}
       />
 
       <Modal
@@ -460,8 +462,14 @@ function WordViewerInner({ file }: WordViewerProps) {
   );
 }
 
-export function WordViewer({ file }: WordViewerProps) {
-  return <WordViewerInner key={`${file.id}:${file.localUri}`} file={file} />;
+export function WordViewer({ file, onScrollY }: WordViewerProps) {
+  return (
+    <WordViewerInner
+      key={`${file.id}:${file.localUri}`}
+      file={file}
+      onScrollY={onScrollY}
+    />
+  );
 }
 
 const styles = StyleSheet.create({

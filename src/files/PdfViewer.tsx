@@ -33,6 +33,7 @@ const nativePdf = (NativeModules as Record<string, NativePdfRenderer | undefined
 
 interface PdfViewerProps {
   file: FolderFile;
+  onScrollY?: (scrollY: number) => void;
 }
 
 function PdfPageItem({
@@ -116,7 +117,7 @@ function PdfPageItem({
   );
 }
 
-function PdfViewerInner({ file }: PdfViewerProps) {
+function PdfViewerInner({ file, onScrollY }: PdfViewerProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -310,6 +311,12 @@ function PdfViewerInner({ file }: PdfViewerProps) {
           initialNumToRender={3}
           maxToRenderPerBatch={3}
           windowSize={5}
+          onScroll={
+            onScrollY
+              ? (e) => onScrollY(Math.max(0, e.nativeEvent.contentOffset.y))
+              : undefined
+          }
+          scrollEventThrottle={16}
           contentContainerStyle={[
             styles.pagesList,
             {
@@ -332,8 +339,8 @@ function PdfViewerInner({ file }: PdfViewerProps) {
   );
 }
 
-export function PdfViewer({ file }: PdfViewerProps) {
-  return <PdfViewerInner key={file.id} file={file} />;
+export function PdfViewer({ file, onScrollY }: PdfViewerProps) {
+  return <PdfViewerInner key={file.id} file={file} onScrollY={onScrollY} />;
 }
 
 const styles = StyleSheet.create({

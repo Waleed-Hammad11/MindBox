@@ -9,9 +9,10 @@ import { WebContentFrame } from './WebContentFrame';
 
 interface DataFileViewerProps {
   file: FolderFile;
+  onScrollY?: (scrollY: number) => void;
 }
 
-export function DataFileViewer({ file }: DataFileViewerProps) {
+export function DataFileViewer({ file, onScrollY }: DataFileViewerProps) {
   const theme = useTheme();
   const [loadState, setLoadState] = useState<{
     uri: string;
@@ -78,7 +79,14 @@ export function DataFileViewer({ file }: DataFileViewerProps) {
     );
   }
 
-  return <WebContentFrame html={html} title={file.name} style={styles.container} />;
+  return (
+    <WebContentFrame
+      html={html}
+      title={file.name}
+      onScrollY={onScrollY}
+      style={styles.container}
+    />
+  );
 }
 
 const styles = StyleSheet.create({

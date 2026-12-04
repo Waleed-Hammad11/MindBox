@@ -1,9 +1,10 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { ThemeProvider } from '../../theme';
 import { FakeDB } from '../../data/fake-db';
 import { getFolderDeleteSummary } from '../../data/folder-summary';
+import { Breadcrumb } from '../Breadcrumb';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { SearchBar } from '../SearchBar';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -163,5 +164,40 @@ describe('Shared UI Flows, ErrorBoundary & Folder Summary', () => {
     await fireEvent.press(getByLabelText('Remove'));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(getByText('Rename')).toBeTruthy();
+  });
+
+  it('enforces flexGrow: 0 and flexShrink: 0 on Breadcrumb root ScrollView to prevent vertical flex gap', async () => {
+    const onNavigate = jest.fn();
+    const { toJSON, getByLabelText } = await renderWithTheme(
+      <Breadcrumb
+        path={[
+          {
+            id: 'folder-1',
+            parentId: null,
+            name: 'Lectures',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ]}
+        onNavigate={onNavigate}
+      />,
+    );
+
+    const tree = toJSON();
+    expect(tree).not.toBeNull();
+    expect(Array.isArray(tree)).toBe(false);
+    const rootNode = tree as { type: string; props: { style?: unknown } };
+    expect(rootNode.type).toContain('ScrollView');
+
+    const flatStyle = StyleSheet.flatten(
+      rootNode.props.style as React.ComponentProps<typeof View>['style'],
+    );
+    expect(flatStyle).toMatchObject({
+      flexGrow: 0,
+      flexShrink: 0,
+    });
+
+    await fireEvent.press(getByLabelText('Navigate to Home'));
+    expect(onNavigate).toHaveBeenCalledWith(null);
   });
 });

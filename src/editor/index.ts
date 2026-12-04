@@ -16,6 +16,7 @@ export {
   toggleLinePrefix,
   toggleNumberedList,
   insertLink,
+  insertImage,
   applyToolbarAction,
 } from './transforms';
 export { continueListOnEnter } from './list-continuation';

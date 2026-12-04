@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   StyleSheet,
@@ -9,14 +9,25 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { useTheme } from '../theme';
 
 interface WebContentFrameProps {
   html: string;
   title?: string;
   allowScripts?: boolean;
+  onScrollY?: (scrollY: number) => void;
   style?: StyleProp<ViewStyle>;
+}
+
+const SCROLL_REPORTER_SCRIPT = `<script>(function(){var t=0;function s(){var y=window.scrollY||document.documentElement.scrollTop||0;var m=JSON.stringify({type:'MINDBOX_SCROLL_Y',y:y});if(window.ReactNativeWebView&&window.ReactNativeWebView.postMessage){window.ReactNativeWebView.postMessage(m);}else if(window.parent&&window.parent!==window){window.parent.postMessage(m,'*');}}window.addEventListener('scroll',function(){if(!t){t=1;requestAnimationFrame(function(){t=0;s();});}},{passive:true});})();</script>`;
+
+function injectScrollReporter(rawHtml: string): string {
+  const closeBody = rawHtml.lastIndexOf('</body>');
+  if (closeBody !== -1) {
+    return `${rawHtml.slice(0, closeBody)}${SCROLL_REPORTER_SCRIPT}${rawHtml.slice(closeBody)}`;
+  }
+  return `${rawHtml}${SCROLL_REPORTER_SCRIPT}`;
 }
 
 /**
@@ -26,6 +37,7 @@ export function WebContentFrame({
   html,
   title = 'Document Preview',
   allowScripts = false,
+  onScrollY,
   style,
 }: WebContentFrameProps) {
   const theme = useTheme();
@@ -34,11 +46,57 @@ export function WebContentFrame({
     message: string;
   } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const onScrollYRef = useRef(onScrollY);
+  useEffect(() => {
+    onScrollYRef.current = onScrollY;
+  }, [onScrollY]);
+
+  const enableScrollReporter = Boolean(onScrollY);
+  const effectiveScripts = allowScripts || enableScrollReporter;
+  const finalHtml = useMemo(
+    () => (enableScrollReporter ? injectScrollReporter(html) : html),
+    [html, enableScrollReporter],
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !enableScrollReporter) return;
+    const handleMsg = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      try {
+        const parsed =
+          typeof event.data === 'string'
+            ? (JSON.parse(event.data) as { type?: string; y?: number })
+            : (event.data as { type?: string; y?: number });
+        if (parsed?.type === 'MINDBOX_SCROLL_Y' && typeof parsed.y === 'number') {
+          onScrollYRef.current?.(Math.max(0, parsed.y));
+        }
+      } catch {
+        // Ignore unrelated window messages
+      }
+    };
+    window.addEventListener('message', handleMsg);
+    return () => window.removeEventListener('message', handleMsg);
+  }, [enableScrollReporter]);
+
+  const handleNativeMessage = useCallback((event: WebViewMessageEvent) => {
+    try {
+      const parsed = JSON.parse(event.nativeEvent.data) as {
+        type?: string;
+        y?: number;
+      };
+      if (parsed?.type === 'MINDBOX_SCROLL_Y' && typeof parsed.y === 'number') {
+        onScrollYRef.current?.(Math.max(0, parsed.y));
+      }
+    } catch {
+      // Ignore malformed messages
+    }
+  }, []);
 
   const renderError =
     errorState && errorState.html === html ? errorState.message : null;
 
-  const memoizedSource = useMemo(() => ({ html }), [html]);
+  const memoizedSource = useMemo(() => ({ html: finalHtml }), [finalHtml]);
 
   const handleRetry = useCallback(() => {
     setErrorState(null);
@@ -67,8 +125,9 @@ export function WebContentFrame({
     return (
       <View style={[styles.container, { backgroundColor: theme.background }, style]}>
         {React.createElement('iframe', {
-          srcDoc: html,
-          sandbox: allowScripts ? 'allow-scripts' : '',
+          ref: iframeRef,
+          srcDoc: finalHtml,
+          sandbox: effectiveScripts ? 'allow-scripts' : '',
           title,
           style: {
             width: '100%',
@@ -95,7 +154,8 @@ export function WebContentFrame({
         key={reloadKey}
         source={memoizedSource}
         originWhitelist={['about:blank']}
-        javaScriptEnabled={allowScripts}
+        javaScriptEnabled={effectiveScripts}
+        onMessage={enableScrollReporter ? handleNativeMessage : undefined}
         domStorageEnabled={false}
         allowFileAccess={false}
         allowUniversalAccessFromFileURLs={false}

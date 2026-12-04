@@ -211,6 +211,45 @@ export function insertLink(
   };
 }
 
+/**
+ * Inserts a Markdown image `![alt](imageUrl)` cleanly on its own line when
+ * surrounded by non-empty lines, or inline on an empty line.
+ */
+export function insertImage(
+  content: string,
+  selection: TextSelection,
+  imageUrl: string,
+  altText?: string,
+): TransformResult {
+  const { start, end } = normalizeSelection(content, selection);
+  const before = content.slice(0, start);
+  const after = content.slice(end);
+  const selected = content.slice(start, end);
+
+  const alt = altText?.trim() || selected.trim() || 'image description';
+  const url = imageUrl.trim() || 'https://';
+  const isTemplateUrl = !imageUrl.trim() || url === 'https://';
+
+  const prefix = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+  const suffix = after.length > 0 && !after.startsWith('\n') ? '\n' : '';
+  const inserted = `![${alt}](${url})`;
+  const nextContent = before + prefix + inserted + suffix + after;
+
+  if (isTemplateUrl) {
+    const altStart = start + prefix.length + 2;
+    return {
+      content: nextContent,
+      selection: { start: altStart, end: altStart + alt.length },
+    };
+  }
+
+  const cursorAfter = start + prefix.length + inserted.length;
+  return {
+    content: nextContent,
+    selection: { start: cursorAfter, end: cursorAfter },
+  };
+}
+
 const WRAP_CONFIG: Record<
   'bold' | 'italic' | 'code',
   { before: string; after: string; placeholder: string }
@@ -234,6 +273,7 @@ export function applyToolbarAction(
   if (action === 'heading') return cycleHeading(content, selection);
   if (action === 'numbered') return toggleNumberedList(content, selection);
   if (action === 'link') return insertLink(content, selection);
+  if (action === 'image') return insertImage(content, selection, 'https://');
 
   if (action === 'bold' || action === 'italic' || action === 'code') {
     const cfg = WRAP_CONFIG[action];

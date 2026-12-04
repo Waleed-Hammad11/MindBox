@@ -26,12 +26,13 @@ import { OfficeFallbackView } from './OfficeFallbackView';
 
 interface XlsxViewerProps {
   file: FolderFile;
+  onScrollY?: (scrollY: number) => void;
 }
 
 const PAGE_SIZE = 500;
 const FILTER_DEBOUNCE_MS = 200;
 
-function XlsxViewerInner({ file }: XlsxViewerProps) {
+function XlsxViewerInner({ file, onScrollY }: XlsxViewerProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -346,14 +347,15 @@ function XlsxViewerInner({ file }: XlsxViewerProps) {
       <WebContentFrame
         html={renderResult.html}
         title={file.name}
+        onScrollY={onScrollY}
         style={styles.webWrap}
       />
     </KeyboardAvoidingView>
   );
 }
 
-export function XlsxViewer({ file }: XlsxViewerProps) {
-  return <XlsxViewerInner key={file.id} file={file} />;
+export function XlsxViewer({ file, onScrollY }: XlsxViewerProps) {
+  return <XlsxViewerInner key={file.id} file={file} onScrollY={onScrollY} />;
 }
 
 const styles = StyleSheet.create({

@@ -78,6 +78,8 @@ export function Breadcrumb({ path, onNavigate }: BreadcrumbProps) {
 
 const styles = StyleSheet.create({
   container: {
+    flexGrow: 0,
+    flexShrink: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   content: {

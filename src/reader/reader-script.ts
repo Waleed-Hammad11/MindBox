@@ -111,6 +111,7 @@ ${buildCollectHeadingsScript('main h1:not(.note-title), main h2, main h3')}
   }
 
   var lastSentProgress = -1;
+  var lastSentScrollY = -100;
   var lastProgressTime = 0;
   var lastSentHeadingId = '__init__';
   var lastHeadingTime = 0;
@@ -139,15 +140,18 @@ ${buildCollectHeadingsScript('main h1:not(.note-title), main h2, main h3')}
 
     if (
       force ||
-      ((now - lastProgressTime >= 120 ||
+      ((now - lastProgressTime >= 80 ||
         Math.abs(progress - lastSentProgress) >= 0.02 ||
+        Math.abs(scrollTop - lastSentScrollY) >= 12 ||
         progress === 0 ||
         progress === 1) &&
-        Math.abs(progress - lastSentProgress) >= 0.005)
+        (Math.abs(progress - lastSentProgress) >= 0.005 ||
+          Math.abs(scrollTop - lastSentScrollY) >= 8))
     ) {
       lastSentProgress = progress;
+      lastSentScrollY = scrollTop;
       lastProgressTime = now;
-      postToApp({ type: 'SCROLL_PROGRESS', progress: progress });
+      postToApp({ type: 'SCROLL_PROGRESS', progress: progress, scrollY: scrollTop });
     }
 
     var activeId = computeActiveHeadingId(scrollTop);
@@ -164,10 +168,14 @@ ${buildCollectHeadingsScript('main h1:not(.note-title), main h2, main h3')}
         var st = window.scrollY || document.documentElement.scrollTop || 0;
         var mx = document.documentElement.scrollHeight - window.innerHeight;
         var p = mx > 0 ? Math.max(0, Math.min(1, st / mx)) : 0;
-        if (Math.abs(p - lastSentProgress) >= 0.002) {
+        if (
+          Math.abs(p - lastSentProgress) >= 0.002 ||
+          Math.abs(st - lastSentScrollY) >= 4
+        ) {
           lastSentProgress = p;
+          lastSentScrollY = st;
           lastProgressTime = Date.now();
-          postToApp({ type: 'SCROLL_PROGRESS', progress: p });
+          postToApp({ type: 'SCROLL_PROGRESS', progress: p, scrollY: st });
         }
         var trailingId = computeActiveHeadingId(st);
         if (trailingId !== lastSentHeadingId) {

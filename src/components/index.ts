@@ -18,6 +18,7 @@ export { SegmentedControl, type SegmentOption } from './SegmentedControl';
 export { Toast, type ToastTone } from './Toast';
 export { AnimatedPressable } from './AnimatedPressable';
 export { ScreenTransition } from './ScreenTransition';
+export { CollapsibleHeader } from './CollapsibleHeader';
 export { NoteNotFound } from './NoteNotFound';
 export {
   ShareSheet,

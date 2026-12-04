@@ -36,7 +36,7 @@ export type ReaderToAppMessage =
   | { type: 'READY'; renderId?: string }
   | { type: 'TOC'; headings: TocHeading[]; renderId?: string }
   | { type: 'ACTIVE_HEADING'; headingId: string | null; renderId?: string }
-  | { type: 'SCROLL_PROGRESS'; progress: number; renderId?: string }
+  | { type: 'SCROLL_PROGRESS'; progress: number; scrollY?: number; renderId?: string }
   | { type: 'SELECTION'; payload: SelectionPayload; renderId?: string }
   | { type: 'SELECTION_CLEARED'; renderId?: string }
   | { type: 'HIGHLIGHT_TAPPED'; highlightId: string; color: HighlightColor; renderId?: string }

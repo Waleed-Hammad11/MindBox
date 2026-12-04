@@ -6,7 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../src/theme';
 import { useFolderStore, getDB } from '../../src/state';
 import { getFolderDeleteSummary } from '../../src/data/folder-summary';
+import { useAutoHideHeader } from '../../src/hooks/useAutoHideHeader';
 import {
+  CollapsibleHeader,
   FolderBrowser,
   ActionMenu,
   InputDialog,
@@ -38,6 +40,10 @@ export default function FolderScreen() {
   const [moveOpen, setMoveOpen] = useState(false);
   const [deleteInfo, setDeleteInfo] = useState<string | null>(null);
 
+  const { isLandscape, headerHidden, onScrollY } = useAutoHideHeader({
+    hasOpenOverlay: menuOpen || renameOpen || moveOpen || deleteInfo !== null,
+  });
+
   const handleOpenDeleteCurrent = async () => {
     if (!currentFolder) return;
     try {
@@ -54,51 +60,64 @@ export default function FolderScreen() {
   return (
     <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
       <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: theme.panel,
-            borderBottomColor: theme.border,
-            paddingTop: Math.max(10, insets.top + 6),
-            paddingLeft: Math.max(12, insets.left + 8),
-            paddingRight: Math.max(12, insets.right + 8),
-          },
-        ]}
-      >
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.iconBtn}
-          accessibilityLabel="Back"
+      <CollapsibleHeader hidden={headerHidden}>
+        <View
+          style={[
+            styles.header,
+            isLandscape && styles.headerCompact,
+            {
+              backgroundColor: theme.panel,
+              borderBottomColor: theme.border,
+              paddingTop: isLandscape
+                ? Math.max(4, insets.top + 2)
+                : Math.max(10, insets.top + 6),
+              paddingLeft: Math.max(12, insets.left + 8),
+              paddingRight: Math.max(12, insets.right + 8),
+            },
+          ]}
         >
-          <Feather name="chevron-left" size={24} color={theme.text} />
-        </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+            accessibilityLabel="Back"
+          >
+            <Feather
+              name="chevron-left"
+              size={isLandscape ? 21 : 24}
+              color={theme.text}
+            />
+          </TouchableOpacity>
 
-        <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
-          {currentFolder?.name ?? 'Folder'}
-        </Text>
+          <Text
+            style={[styles.title, isLandscape && styles.titleCompact, { color: theme.text }]}
+            numberOfLines={1}
+          >
+            {currentFolder?.name ?? 'Folder'}
+          </Text>
 
-        <TouchableOpacity
-          onPress={() => router.push('/search')}
-          style={styles.iconBtn}
-          accessibilityLabel="Search notes"
-        >
-          <Feather name="search" size={20} color={theme.text} />
-        </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/search')}
+            style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+            accessibilityLabel="Search notes"
+          >
+            <Feather name="search" size={20} color={theme.text} />
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={() => setMenuOpen(true)}
-          style={styles.iconBtn}
-          accessibilityLabel="Folder options"
-        >
-          <Feather name="more-vertical" size={20} color={theme.text} />
-        </TouchableOpacity>
-      </View>
+          <TouchableOpacity
+            onPress={() => setMenuOpen(true)}
+            style={[styles.iconBtn, isLandscape && styles.iconBtnCompact]}
+            accessibilityLabel="Folder options"
+          >
+            <Feather name="more-vertical" size={20} color={theme.text} />
+          </TouchableOpacity>
+        </View>
+      </CollapsibleHeader>
 
       <FolderBrowser
         folderId={id ?? null}
         showBreadcrumb
         showSectionCounts
+        onScrollY={onScrollY}
       />
 
       {currentFolder ? (
@@ -205,16 +224,26 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  headerCompact: {
+    paddingBottom: 4,
+  },
   iconBtn: {
     minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  iconBtnCompact: {
+    minWidth: 38,
+    minHeight: 36,
+  },
   title: {
     flex: 1,
     fontSize: 18,
     fontWeight: '700',
     marginHorizontal: 4,
+  },
+  titleCompact: {
+    fontSize: 16,
   },
 });

@@ -38,6 +38,7 @@ const MARKDOWN_BUTTONS: ToolbarButtonDef[] = [
   { action: 'numbered', label: '1.', accessibilityLabel: 'Numbered list' },
   { action: 'checkbox', icon: 'check-square', accessibilityLabel: 'Checkbox' },
   { action: 'link', icon: 'link-2', accessibilityLabel: 'Link' },
+  { action: 'image', icon: 'image', accessibilityLabel: 'Insert image' },
 ];
 
 export function EditorToolbar({

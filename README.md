@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3b82f6.svg" alt="MIT license"></a>
-  <a href="https://github.com/Waleed-Hammad11/MindBox/releases/tag/latest-apk"><img src="https://img.shields.io/badge/version-1.5.0-3b82f6.svg" alt="Version 1.5.0"></a>
+  <a href="https://github.com/Waleed-Hammad11/MindBox/releases/tag/latest-apk"><img src="https://img.shields.io/badge/version-1.6.0-3b82f6.svg" alt="Version 1.6.0"></a>
   <img src="https://img.shields.io/badge/platform-Android-3ddc84.svg?logo=android&logoColor=white" alt="Android">
   <img src="https://img.shields.io/badge/Expo_SDK-58-000020.svg?logo=expo&logoColor=white" alt="Expo SDK 58">
   <img src="https://img.shields.io/badge/tested_with-Jest-C21325.svg?logo=jest&logoColor=white" alt="Jest">
@@ -86,7 +86,7 @@ Everything lives on the device in SQLite: no account, no sync server, no network
 
 ## Tech stack
 
-TypeScript · Expo SDK 58 / React Native 0.88 · expo-router · expo-sqlite · Zustand · Jest (180+ unit tests)
+TypeScript · Expo SDK 58 / React Native 0.88 · expo-router · expo-sqlite · Zustand · Jest (200+ unit tests)
 
 ## Prerequisites
 

@@ -5,13 +5,20 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme';
 import { useSettingsStore } from '../src/state';
-import { FolderBrowser, ScreenTransition, AnimatedPressable } from '../src/components';
+import { useAutoHideHeader } from '../src/hooks/useAutoHideHeader';
+import {
+  CollapsibleHeader,
+  FolderBrowser,
+  ScreenTransition,
+  AnimatedPressable,
+} from '../src/components';
 
 export default function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { setTheme } = useSettingsStore();
+  const { isLandscape, headerHidden, onScrollY } = useAutoHideHeader();
 
   const toggleTheme = () => {
     void setTheme(theme.isDark ? 'light' : 'dark');
@@ -42,50 +49,65 @@ export default function HomeScreen() {
   return (
     <ScreenTransition direction="fade" style={{ backgroundColor: theme.background }}>
       <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: theme.panel,
-            borderBottomColor: theme.border,
-            paddingTop: Math.max(10, insets.top + 6),
-            paddingLeft: Math.max(16, insets.left + 8),
-            paddingRight: Math.max(16, insets.right + 8),
-          },
-        ]}
-      >
-        <View style={styles.brandRow}>
-          <View style={[styles.logoBox, { backgroundColor: theme.accent }]}>
-            <Text style={[styles.logoLetter, { color: theme.onAccent }]}>M</Text>
+      <CollapsibleHeader hidden={headerHidden}>
+        <View
+          style={[
+            styles.header,
+            isLandscape && styles.headerCompact,
+            {
+              backgroundColor: theme.panel,
+              borderBottomColor: theme.border,
+              paddingTop: isLandscape
+                ? Math.max(4, insets.top + 2)
+                : Math.max(10, insets.top + 6),
+              paddingLeft: Math.max(16, insets.left + 8),
+              paddingRight: Math.max(16, insets.right + 8),
+            },
+          ]}
+        >
+          <View style={styles.brandRow}>
+            <View
+              style={[
+                styles.logoBox,
+                isLandscape && styles.logoBoxCompact,
+                { backgroundColor: theme.accent },
+              ]}
+            >
+              <Text style={[styles.logoLetter, { color: theme.onAccent }]}>M</Text>
+            </View>
+            <Text style={[styles.brandTitle, isLandscape && styles.brandTitleCompact, { color: theme.text }]}>
+              MindBox
+            </Text>
           </View>
-          <Text style={[styles.brandTitle, { color: theme.text }]}>
-            MindBox
-          </Text>
-        </View>
 
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            onPress={toggleTheme}
-            style={styles.headerBtn}
-            accessibilityLabel="Toggle theme"
-          >
-            <Feather
-              name={theme.isDark ? 'sun' : 'moon'}
-              size={19}
-              color={theme.text}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => router.push('/search')}
-            style={styles.headerBtn}
-            accessibilityLabel="Search notes"
-          >
-            <Feather name="search" size={20} color={theme.text} />
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              onPress={toggleTheme}
+              style={[styles.headerBtn, isLandscape && styles.headerBtnCompact]}
+              accessibilityLabel="Toggle theme"
+            >
+              <Feather
+                name={theme.isDark ? 'sun' : 'moon'}
+                size={19}
+                color={theme.text}
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push('/search')}
+              style={[styles.headerBtn, isLandscape && styles.headerBtnCompact]}
+              accessibilityLabel="Search notes"
+            >
+              <Feather name="search" size={20} color={theme.text} />
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
+      </CollapsibleHeader>
 
-      <FolderBrowser folderId={null} listHeaderElement={searchPill} />
+      <FolderBrowser
+        folderId={null}
+        listHeaderElement={searchPill}
+        onScrollY={onScrollY}
+      />
       </View>
     </ScreenTransition>
   );
@@ -102,6 +124,9 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  headerCompact: {
+    paddingBottom: 6,
+  },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -114,6 +139,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  logoBoxCompact: {
+    width: 26,
+    height: 26,
+  },
   logoLetter: {
     fontSize: 16,
     fontWeight: '800',
@@ -121,6 +150,9 @@ const styles = StyleSheet.create({
   brandTitle: {
     fontSize: 20,
     fontWeight: '700',
+  },
+  brandTitleCompact: {
+    fontSize: 17.5,
   },
   headerActions: {
     flexDirection: 'row',
@@ -132,6 +164,10 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  headerBtnCompact: {
+    minWidth: 38,
+    minHeight: 36,
   },
   searchPill: {
     flexDirection: 'row',

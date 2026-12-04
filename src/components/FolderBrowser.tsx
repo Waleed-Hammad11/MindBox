@@ -40,6 +40,7 @@ interface FolderBrowserProps {
   showSectionCounts?: boolean;
   listHeaderElement?: React.ReactElement | null;
   onBreadcrumbLoaded?: (breadcrumb: Folder[]) => void;
+  onScrollY?: (scrollY: number) => void;
 }
 
 export function FolderBrowser({
@@ -48,6 +49,7 @@ export function FolderBrowser({
   showSectionCounts = false,
   listHeaderElement = null,
   onBreadcrumbLoaded,
+  onScrollY,
 }: FolderBrowserProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -351,6 +353,7 @@ export function FolderBrowser({
         folderCounts={folderCounts}
         showSectionCounts={showSectionCounts}
         headerElement={listHeaderElement}
+        onScrollY={onScrollY}
         onFolderPress={(folder) => router.push(`/folder/${folder.id}`)}
         onNotePress={(note) => router.push(`/note/${note.id}`)}
         onFilePress={(file) => router.push(`/file/${file.id}`)}

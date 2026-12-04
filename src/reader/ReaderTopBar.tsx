@@ -126,7 +126,13 @@ export function ReaderTopBar({
 }: ReaderTopBarProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+  const compactPaddingTop = isLandscape
+    ? Math.max(4, insets.top + 2)
+    : Math.max(8, insets.top + 4);
+  const compactPaddingBottom = isLandscape ? 4 : 8;
+  const pillStyle = isLandscape ? styles.pillBtnCompact : undefined;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -192,23 +198,32 @@ export function ReaderTopBar({
           styles.header,
           {
             backgroundColor: theme.panel,
-            paddingTop: Math.max(8, insets.top + 4),
+            paddingTop: compactPaddingTop,
+            paddingBottom: compactPaddingBottom,
             paddingLeft: Math.max(8, insets.left),
             paddingRight: Math.max(8, insets.right),
           },
         ]}
       >
         <AnimatedPressable
-          style={styles.backBtn}
+          style={[styles.backBtn, isLandscape && styles.backBtnCompact]}
           onPress={onBack}
           scaleTo={0.9}
+          hitSlop={4}
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <Ionicons name="chevron-back" size={23} color={theme.text} />
+          <Ionicons
+            name="chevron-back"
+            size={isLandscape ? 20 : 23}
+            color={theme.text}
+          />
         </AnimatedPressable>
 
-        <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+        <Text
+          style={[styles.title, isLandscape && styles.titleCompact, { color: theme.text }]}
+          numberOfLines={1}
+        >
           {title || 'Reader'}
         </Text>
 
@@ -216,6 +231,7 @@ export function ReaderTopBar({
           <AnimatedPressable
             style={[
               styles.pillBtn,
+              pillStyle,
               {
                 backgroundColor: appearanceOpen ? theme.accent : theme.panel3,
                 borderColor: appearanceOpen ? theme.accent : theme.border,
@@ -912,11 +928,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  backBtnCompact: {
+    minWidth: 38,
+    minHeight: 36,
+  },
   title: {
     flex: 1,
     fontSize: 17,
     fontWeight: '700',
     marginHorizontal: 6,
+  },
+  titleCompact: {
+    fontSize: 15.5,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -930,6 +953,11 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  pillBtnCompact: {
+    width: 38,
+    height: 36,
+    borderRadius: 9,
   },
   fontGlyph: {
     fontSize: 14,

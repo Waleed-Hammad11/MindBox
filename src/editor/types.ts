@@ -17,4 +17,5 @@ export type ToolbarAction =
   | 'bullet'
   | 'numbered'
   | 'checkbox'
-  | 'link';
+  | 'link'
+  | 'image';

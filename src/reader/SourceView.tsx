@@ -25,6 +25,7 @@ interface SourceViewProps {
   onCopyFullSource?: () => Promise<boolean> | boolean | void;
   onShareSource?: () => void;
   onScrollProgress?: (ratio: number) => void;
+  onScrollY?: (scrollY: number) => void;
 }
 
 export interface SourceChunk {
@@ -179,6 +180,7 @@ export function SourceView({
   onCopyFullSource,
   onShareSource,
   onScrollProgress,
+  onScrollY,
 }: SourceViewProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -219,11 +221,13 @@ export function SourceView({
   };
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (!onScrollProgress) return;
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const y = Math.max(0, contentOffset.y);
+    onScrollY?.(y);
+    if (!onScrollProgress) return;
     const maxOffset = contentSize.height - layoutMeasurement.height;
     const ratio =
-      maxOffset > 0 ? Math.max(0, Math.min(1, contentOffset.y / maxOffset)) : 0;
+      maxOffset > 0 ? Math.max(0, Math.min(1, y / maxOffset)) : 0;
     onScrollProgress(ratio);
   };
 
@@ -392,8 +396,8 @@ export function SourceView({
           maxToRenderPerBatch={8}
           windowSize={7}
           removeClippedSubviews={false}
-          onScroll={onScrollProgress ? handleScroll : undefined}
-          scrollEventThrottle={64}
+          onScroll={onScrollProgress || onScrollY ? handleScroll : undefined}
+          scrollEventThrottle={16}
           renderItem={({ item }) => (
             <Text selectable style={sourceTextStyle}>
               {item.text.length > 0 ? item.text : ' '}
