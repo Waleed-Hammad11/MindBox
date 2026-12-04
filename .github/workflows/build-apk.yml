@@ -64,6 +64,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Cache Gradle build outputs
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
       - name: Set up Android build tools
         shell: bash
         run: |
@@ -243,10 +248,10 @@ jobs:
             adb install --no-incremental "${PREVIOUS_APK:-MindBox.apk}"
             adb install --no-incremental -r MindBox.apk
             adb shell dumpsys package com.mindbox.app | grep -F 'primaryCpuAbi=' || true
-            adb logcat -c
+            adb logcat -b all -c
             adb shell am start -W -n com.mindbox.app/.MainActivity
             sleep 5
-            sh -c 'pid=$(adb shell pidof com.mindbox.app | tr -d "\r\n "); echo "MindBox PID on Android 15: $pid"; if [ -z "$pid" ]; then echo "::error::MindBox process is not running 5s after launch"; adb logcat -d -t 120; exit 1; fi; if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*com\.mindbox\.app"; then echo "::error::Runtime crash detected after launching MindBox on Android 15!"; adb logcat -d -t 120; exit 1; fi'
+            sh -c 'pid=$(adb shell pidof com.mindbox.app | tr -d "\r\n "); echo "MindBox PID on Android 15: $pid"; if [ -z "$pid" ]; then echo "::error::MindBox process is not running 5s after launch"; echo "=== CRASH BUFFER ==="; adb logcat -b crash -d; echo "=== MINDBOX FILTERED LOGCAT ==="; adb logcat -d | grep -iE "mindbox|AndroidRuntime|ReactNative|FATAL EXCEPTION|UnsatisfiedLink|SoLoader|chromium|libhermes|DEBUG" | tail -n 120; exit 1; fi; if adb logcat -b crash -d | grep -qE "FATAL EXCEPTION|AndroidRuntime.*com\.mindbox\.app|mindbox"; then echo "::error::Runtime crash detected in Android crash buffer!"; adb logcat -b crash -d; exit 1; fi'
 
       - name: Test 32-bit ARM install and update on Android 11
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
