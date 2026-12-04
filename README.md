@@ -60,7 +60,7 @@ Everything lives on the device in SQLite: no account, no sync server, no network
 
 | Folder with study files | Reader | Highlights & formatted comments |
 |:---:|:---:|:---:|
-| <img src="screenshots/04-files.png" width="240" alt="A folder holding notes, a PDF, a JPG figure, a Word document, a PowerPoint deck and an Excel sheet"> | <img src="screenshots/05-reader.png" width="240" alt="Markdown reader with table of contents and highlights"> | <img src="screenshots/07-highlights.png" width="240" alt="Highlights panel with formatted Markdown comments"> |
+| <img src="screenshots/04-files.png" width="240" alt="A folder holding notes, a PDF, a JPG figure, a Word document, a PowerPoint deck and an Excel sheet"> | <img src="screenshots/05-reader.png" width="240" alt="Markdown reader with table of contents and highlights"> | <img src="screenshots/07-highlights-comments.png" width="240" alt="Highlights panel with formatted Markdown comments"> |
 
 | Outline index | Reading settings | Arabic / RTL reader |
 |:---:|:---:|:---:|
@@ -76,7 +76,7 @@ Everything lives on the device in SQLite: no account, no sync server, no network
 
 | Word viewer | PowerPoint viewer | Excel viewer |
 |:---:|:---:|:---:|
-| <img src="screenshots/16-word.png" width="240" alt="Word document rendered in-app with headings, lists and tables"> | <img src="screenshots/15-office.png" width="240" alt="PowerPoint deck rendered in-app with slide navigation"> | <img src="screenshots/17-xlsx.png" width="240" alt="Excel workbook rendered in-app with sheet tabs and row filter"> |
+| <img src="screenshots/16-word.png" width="240" alt="Word document rendered in-app with headings, lists and tables"> | <img src="screenshots/15-powerpoint.png" width="240" alt="PowerPoint deck rendered in-app with slide navigation"> | <img src="screenshots/17-xlsx.png" width="240" alt="Excel workbook rendered in-app with sheet tabs and row filter"> |
 
 | | Create a highlight | |
 |:---:|:---:|:---:|
