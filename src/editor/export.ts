@@ -1,9 +1,14 @@
 import { Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
 import type { Direction, Highlight, Note } from '../data/types';
+import {
+  htmlToReadableText,
+  shareFileToTarget,
+  shareTextToTarget,
+  type ShareOutcome,
+  type ShareTarget,
+} from '../data/share-outgoing';
 import type { Theme } from '../theme';
 import { renderNoteToHTML } from '../reader/template';
 
@@ -14,7 +19,9 @@ export function sanitizeFilename(title: string): string {
   const cleaned = title
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
-    .replace(/\s+/g, ' ');
+    .replace(/\s+/g, ' ')
+    .slice(0, 120)
+    .trim();
   return cleaned.length > 0 ? cleaned : 'untitled';
 }
 
@@ -75,36 +82,59 @@ export function buildNotesSummaryMarkdown(
   return lines.join('\n');
 }
 
+/**
+ * Builds clean readable message text for sharing a note into chat apps (WhatsApp, Telegram, SMS).
+ */
+export function buildNoteReadableShareText(
+  note: Pick<Note, 'title' | 'content' | 'format'>,
+  highlights: Highlight[] = [],
+): string {
+  if (note.format === 'html') {
+    return htmlToReadableText(note.title, note.content || '');
+  }
+  const body =
+    highlights.length > 0
+      ? buildExportMarkdown(note, highlights).trim()
+      : (note.content || '').trim();
+  const title = (note.title || '').trim();
+  if (!title) return body;
+  if (!body) return title;
+  const firstHeading = body.split('\n')[0]?.replace(/^#+\s*/, '').trim().toLowerCase();
+  if (firstHeading === title.toLowerCase()) {
+    return body;
+  }
+  return `${title}\n\n${body}`;
+}
+
+/**
+ * Shares a note directly as readable message text via WhatsApp, Telegram, or OS Share Sheet.
+ */
+export async function shareNoteAsText(
+  note: Pick<Note, 'title' | 'content' | 'format'>,
+  highlights: Highlight[] = [],
+  target?: ShareTarget | null,
+): Promise<ShareOutcome> {
+  const message = buildNoteReadableShareText(note, highlights);
+  return shareTextToTarget({
+    title: note.title || 'Note',
+    text: message,
+    target,
+  });
+}
+
 async function saveAndShareTextFile(
   filename: string,
   content: string,
   mimeType: string,
   uti?: string,
-): Promise<void> {
-  if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    return;
-  }
-
-  const file = new File(Paths.cache, filename);
-  file.create({ overwrite: true });
-  await file.write(content);
-
-  const canShare = await Sharing.isAvailableAsync();
-  if (!canShare) {
-    throw new Error('Sharing is not available on this device.');
-  }
-
-  await Sharing.shareAsync(file.uri, {
+  target?: ShareTarget | null,
+): Promise<ShareOutcome> {
+  return shareFileToTarget({
+    filename,
     mimeType,
-    dialogTitle: filename,
-    ...(uti ? { UTI: uti } : {}),
+    uti,
+    textContent: content,
+    target,
   });
 }
 
@@ -117,23 +147,30 @@ export async function copyNoteAsMarkdown(
 ): Promise<boolean> {
   const text =
     highlights.length > 0 ? buildExportMarkdown(note, highlights) : note.content;
-  return Clipboard.setStringAsync(text);
+  try {
+    const ok = await Clipboard.setStringAsync(text);
+    return ok !== false;
+  } catch {
+    return false;
+  }
 }
 
 /**
- * FR-71: Save the note as a `.md` file and open the device's share sheet.
+ * FR-71: Save the note as a `.md` file and open the target app or device share sheet.
  */
 export async function exportNoteAsMarkdown(
   note: Pick<Note, 'title' | 'content' | 'format'>,
   highlights: Highlight[] = [],
-): Promise<void> {
+  target?: ShareTarget | null,
+): Promise<ShareOutcome> {
   const filename = `${sanitizeFilename(note.title)}.md`;
   const text = buildExportMarkdown(note, highlights);
-  await saveAndShareTextFile(
+  return saveAndShareTextFile(
     filename,
     text,
     'text/markdown',
     'net.daringfireball.markdown',
+    target,
   );
 }
 
@@ -147,8 +184,9 @@ export async function exportNoteAsHtml(
     fontSize?: number;
     direction?: Direction;
     highlights?: Highlight[];
+    target?: ShareTarget | null;
   } = {},
-): Promise<void> {
+): Promise<ShareOutcome> {
   const filename = `${sanitizeFilename(note.title)}.html`;
   const html = renderNoteToHTML(note, theme, {
     fontSize: options.fontSize ?? 100,
@@ -157,11 +195,17 @@ export async function exportNoteAsHtml(
     includeScript: true,
     includeHeaderStats: true,
   });
-  await saveAndShareTextFile(filename, html, 'text/html', 'public.html');
+  return saveAndShareTextFile(
+    filename,
+    html,
+    'text/html',
+    'public.html',
+    options.target,
+  );
 }
 
 /**
- * Export the rendered note as a PDF (preserving dark/light theme colors).
+ * Export the rendered note as a cleanly named PDF (preserving dark/light theme colors).
  */
 export async function exportNoteAsPdf(
   note: Pick<Note, 'title' | 'format' | 'content'>,
@@ -170,8 +214,9 @@ export async function exportNoteAsPdf(
     fontSize?: number;
     direction?: Direction;
     highlights?: Highlight[];
+    target?: ShareTarget | null;
   } = {},
-): Promise<void> {
+): Promise<ShareOutcome> {
   const html = renderNoteToHTML(note, theme, {
     fontSize: options.fontSize ?? 100,
     direction: options.direction ?? 'auto',
@@ -182,17 +227,16 @@ export async function exportNoteAsPdf(
 
   if (Platform.OS === 'web') {
     await Print.printAsync({ html });
-    return;
+    return { status: 'opened' };
   }
 
   const { uri } = await Print.printToFileAsync({ html });
-  const canShare = await Sharing.isAvailableAsync();
-  if (!canShare) {
-    throw new Error('Sharing is not available on this device.');
-  }
-  await Sharing.shareAsync(uri, {
+  const cleanFilename = `${sanitizeFilename(note.title)}.pdf`;
+  return shareFileToTarget({
+    localUri: uri,
+    filename: cleanFilename,
     mimeType: 'application/pdf',
-    dialogTitle: `${sanitizeFilename(note.title)}.pdf`,
-    UTI: 'com.adobe.pdf',
+    uti: 'com.adobe.pdf',
+    target: options.target,
   });
 }

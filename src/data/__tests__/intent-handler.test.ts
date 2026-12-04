@@ -1,3 +1,4 @@
+import { NativeModules, Platform } from 'react-native';
 import { FakeDB } from '../fake-db';
 import { MAX_FILE_BYTES } from '../file-import';
 import {
@@ -7,6 +8,8 @@ import {
   handleIncomingSharePayload,
   handleIncomingUrl,
   isFileShareUrl,
+  isOpaqueUuidFilename,
+  recoverReadableTitleFromContent,
 } from '../intent-handler';
 
 const mockDelete = jest.fn();
@@ -213,5 +216,98 @@ describe('Android share & view intent handler', () => {
     );
     expect(compatItems).toHaveLength(1);
     expect(partialErrors).toEqual(['empty.md: File is empty.']);
+  });
+
+  it('recovers real filenames via native inspectContentUri for opaque UUID content:// URIs', async () => {
+    const originalOS = Platform.OS;
+    const originalNative = NativeModules.MindBoxShareIntent;
+    const inspectMock = jest.fn().mockResolvedValue({
+      fileName: 'Algorithm Notes.html',
+      mimeType: 'text/html',
+      sizeBytes: 512,
+    });
+    Platform.OS = 'android';
+    NativeModules.MindBoxShareIntent = { inspectContentUri: inspectMock };
+
+    try {
+      const whatsappUri =
+        'content://com.whatsapp.provider.media/item/9ee718c6-5f8f-4dc3-a412-728812345678';
+      const note = await handleIncomingUrl(db, whatsappUri);
+
+      expect(inspectMock).toHaveBeenCalledWith(whatsappUri);
+      expect(note?.title).toBe('Algorithm Notes');
+      expect(note?.format).toBe('html');
+    } finally {
+      Platform.OS = originalOS;
+      NativeModules.MindBoxShareIntent = originalNative;
+    }
+  });
+
+  it('falls back to HTML <title> when opaque UUID cannot be resolved natively, while preserving real filenames verbatim', async () => {
+    const originalOS = Platform.OS;
+    const originalNative = NativeModules.MindBoxShareIntent;
+    const inspectMock = jest.fn().mockResolvedValue(null);
+    Platform.OS = 'android';
+    NativeModules.MindBoxShareIntent = { inspectContentUri: inspectMock };
+
+    try {
+      expect(
+        isOpaqueUuidFilename('9ee718c6-5f8f-4dc3-a412-728812345678.html'),
+      ).toBe(true);
+      expect(isOpaqueUuidFilename('a1b2c3d4e5f60718293a4b5c6d7e8f90.md')).toBe(
+        true,
+      );
+      expect(isOpaqueUuidFilename('Algorithm Notes.html')).toBe(false);
+      expect(isOpaqueUuidFilename('Slides.pptx')).toBe(false);
+      expect(
+        recoverReadableTitleFromContent(
+          '<html><head><title>Graph Theory &amp; Trees</title></head><body></body></html>',
+          'html',
+        ),
+      ).toBe('Graph Theory & Trees');
+
+      const opaqueNote = await handleIncomingSharePayload(db, {
+        uri: 'content://org.telegram.messenger.provider/media/9ee718c6-5f8f-4dc3-a412-728812345678',
+        fileName: '9ee718c6-5f8f-4dc3-a412-728812345678.html',
+        mimeType: 'text/html',
+        content:
+          '<!DOCTYPE html><html><head><title>Graph Theory Lecture</title></head><body><h1>Trees</h1></body></html>',
+      });
+      expect(inspectMock).toHaveBeenCalledTimes(1);
+      expect(opaqueNote?.title).toBe('Graph Theory Lecture');
+
+      inspectMock.mockClear();
+      const realItems = await handleIncomingShareBatch(db, {
+        action: 'view',
+        items: [
+          {
+            uri: 'content://org.telegram.messenger.provider/media/1',
+            fileName: 'Algorithm Notes.html',
+            mimeType: 'text/html',
+            content:
+              '<!DOCTYPE html><html><head><title>Different Title</title></head><body>Hi</body></html>',
+          },
+          {
+            cacheUri: 'file:///cache/share/Slides.pptx',
+            uri: 'content://org.telegram.messenger.provider/media/2',
+            fileName: 'Slides.pptx',
+            mimeType:
+              'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            sizeBytes: 4096,
+          },
+        ],
+      });
+      expect(inspectMock).not.toHaveBeenCalled();
+      expect(realItems).toHaveLength(2);
+      expect(realItems[0].kind === 'note' && realItems[0].note.title).toBe(
+        'Algorithm Notes',
+      );
+      expect(realItems[1].kind === 'file' && realItems[1].file.name).toBe(
+        'Slides',
+      );
+    } finally {
+      Platform.OS = originalOS;
+      NativeModules.MindBoxShareIntent = originalNative;
+    }
   });
 });

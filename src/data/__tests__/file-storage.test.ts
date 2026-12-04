@@ -171,17 +171,8 @@ describe('File classification & persistent attachment storage', () => {
   });
 
   it('cleans up matching PDF thumbnail cache entries when deleting stored PDFs', async () => {
-    const nodeCrypto = require('crypto') as {
-      createHash: (alg: string) => {
-        update: (data: string, enc: string) => { digest: (enc: string) => string };
-      };
-    };
     const uri = 'file:///mock-docs/mindbox-files/sample.pdf';
-    const expectedKey = nodeCrypto
-      .createHash('sha1')
-      .update(uri, 'utf8')
-      .digest('hex')
-      .slice(0, 16);
+    const expectedKey = 'ec58322a27c04eac';
 
     (Directory as unknown as jest.Mock).mockImplementationOnce(() => ({
       uri: 'file:///mock-cache/mindbox-pdf-pages',

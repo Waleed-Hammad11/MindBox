@@ -8,8 +8,7 @@ import React, {
   useRef,
 } from 'react';
 import { Platform, View, StyleSheet } from 'react-native';
-import { WebView, type WebViewProps } from 'react-native-webview';
-import type { WebViewMessageEvent } from 'react-native-webview';
+import { WebView, type WebViewProps, type WebViewMessageEvent } from 'react-native-webview';
 import { useTheme } from '../theme';
 import type { AppToReaderMessage, ReaderToAppMessage } from './bridge';
 
@@ -40,9 +39,16 @@ export interface ReaderWebViewProps {
   html: string;
   onMessage: (message: ReaderToAppMessage) => void;
   allowScriptsSandbox?: boolean;
+  hidden?: boolean;
   renderId?: string;
   onLoadError?: (reason: string) => void;
   onLoadComplete?: (renderId?: string) => void;
+}
+
+function escapeJsSeparators(serializedJson: string): string {
+  return serializedJson
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export const ReaderWebView = memo(
@@ -50,7 +56,8 @@ export const ReaderWebView = memo(
     {
       html,
       onMessage,
-      allowScriptsSandbox = false,
+      allowScriptsSandbox: _allowScriptsSandbox = false,
+      hidden = false,
       renderId,
       onLoadError,
       onLoadComplete,
@@ -66,14 +73,37 @@ export const ReaderWebView = memo(
     const renderIdRef = useRef(renderId);
     const loadErroredRef = useRef(false);
 
-    onMessageRef.current = onMessage;
-    onLoadErrorRef.current = onLoadError;
-    onLoadCompleteRef.current = onLoadComplete;
-    renderIdRef.current = renderId;
+    useEffect(() => {
+      onMessageRef.current = onMessage;
+      onLoadErrorRef.current = onLoadError;
+      onLoadCompleteRef.current = onLoadComplete;
+      renderIdRef.current = renderId;
+    }, [onMessage, onLoadError, onLoadComplete, renderId]);
 
     useEffect(() => {
       loadErroredRef.current = false;
     }, [html, renderId]);
+
+    useEffect(() => {
+      if (!hidden) return;
+      if (Platform.OS === 'web') {
+        if (
+          typeof document !== 'undefined' &&
+          iframeRef.current &&
+          document.activeElement === iframeRef.current
+        ) {
+          iframeRef.current.blur();
+        }
+        iframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ type: 'CLEAR_SELECTION' }),
+          '*',
+        );
+        return;
+      }
+      webViewRef.current?.injectJavaScript(
+        '(function(){try{var s=window.getSelection&&window.getSelection();if(s)s.removeAllRanges();if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();}catch(_){}})();true;',
+      );
+    }, [hidden]);
 
     useImperativeHandle(
       ref,
@@ -86,7 +116,7 @@ export const ReaderWebView = memo(
             );
             return;
           }
-          const serialized = JSON.stringify(message);
+          const serialized = escapeJsSeparators(JSON.stringify(message));
           webViewRef.current?.injectJavaScript(
             `window.__mindboxReceiveMessage && window.__mindboxReceiveMessage(${serialized}); true;`,
           );
@@ -195,12 +225,18 @@ export const ReaderWebView = memo(
 
     if (Platform.OS === 'web') {
       return (
-        <View style={[styles.container, bgStyle]}>
+        <View
+          style={[styles.container, bgStyle]}
+          aria-hidden={hidden || undefined}
+        >
           {React.createElement('iframe', {
             ref: iframeRef,
             srcDoc: html,
-            sandbox: allowScriptsSandbox ? 'allow-scripts' : 'allow-scripts',
+            // Both modes require allow-scripts for the MindBox bridge; allow-same-origin is intentionally omitted.
+            sandbox: 'allow-scripts',
             title: 'MindBox Reader',
+            'aria-hidden': hidden ? true : undefined,
+            tabIndex: hidden ? -1 : 0,
             onLoad: () => {
               onLoadCompleteRef.current?.(renderIdRef.current);
             },
@@ -212,6 +248,7 @@ export const ReaderWebView = memo(
               height: '100%',
               border: 'none',
               backgroundColor: theme.background,
+              display: hidden ? 'none' : 'block',
             },
           })}
         </View>
@@ -219,7 +256,12 @@ export const ReaderWebView = memo(
     }
 
     return (
-      <View style={[styles.container, bgStyle]}>
+      <View
+        collapsable={false}
+        pointerEvents={hidden ? 'none' : 'auto'}
+        importantForAccessibility={hidden ? 'no-hide-descendants' : 'yes'}
+        style={[styles.container, bgStyle]}
+      >
         <NativeWebView
           ref={webViewRef}
           source={nativeSource}

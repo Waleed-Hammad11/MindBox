@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../src/theme';
 import { useFolderStore, getDB } from '../../src/state';
+import { getFolderDeleteSummary } from '../../src/data/folder-summary';
 import {
   FolderBrowser,
   ActionMenu,
@@ -40,44 +41,8 @@ export default function FolderScreen() {
   const handleOpenDeleteCurrent = async () => {
     if (!currentFolder) return;
     try {
-      const db = getDB();
-      const subIds = await db.getSubfolderIds(currentFolder.id);
-      const allFolderIds = [currentFolder.id, ...subIds];
-      const [notesArrays, filesArrays] = await Promise.all([
-        Promise.all(allFolderIds.map((fid) => db.getNoteSummaries(fid))),
-        Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
-      ]);
-      const allNotes = notesArrays.flat();
-      const allFiles = filesArrays.flat();
-      const highlightsArrays = await Promise.all(
-        allNotes.map((n) => db.getHighlights(n.id)),
-      );
-      const totalHighlights = highlightsArrays.reduce(
-        (sum, list) => sum + list.length,
-        0,
-      );
-
-      const parts: string[] = [];
-      if (subIds.length > 0) {
-        parts.push(`${subIds.length} subfolder${subIds.length === 1 ? '' : 's'}`);
-      }
-      if (allNotes.length > 0) {
-        parts.push(`${allNotes.length} note${allNotes.length === 1 ? '' : 's'}`);
-      }
-      if (allFiles.length > 0) {
-        parts.push(`${allFiles.length} file${allFiles.length === 1 ? '' : 's'}`);
-      }
-      if (totalHighlights > 0) {
-        parts.push(
-          `${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`,
-        );
-      }
-
-      setDeleteInfo(
-        parts.length > 0
-          ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
-          : 'This folder is empty. This cannot be undone.',
-      );
+      const summary = await getFolderDeleteSummary(getDB(), currentFolder);
+      setDeleteInfo(summary);
     } catch (err) {
       Alert.alert(
         'Error',
@@ -96,6 +61,8 @@ export default function FolderScreen() {
             backgroundColor: theme.panel,
             borderBottomColor: theme.border,
             paddingTop: Math.max(10, insets.top + 6),
+            paddingLeft: Math.max(12, insets.left + 8),
+            paddingRight: Math.max(12, insets.right + 8),
           },
         ]}
       >
@@ -235,7 +202,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
     paddingBottom: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },

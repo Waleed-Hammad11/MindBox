@@ -11,8 +11,9 @@ interface NoteStoreState {
   loadNote: (id: string) => Promise<void>;
   updateContent: (content: string) => void;
   updateTitle: (title: string) => void;
-  save: () => Promise<void>;
-  cleanup: () => void;
+  save: () => Promise<boolean>;
+  saveNoteContent: (noteId: string, content: string) => Promise<boolean>;
+  cleanup: (expectedNoteId?: string) => void;
   clearError: () => void;
 }
 
@@ -30,7 +31,7 @@ function clearDebounce(): void {
   }
 }
 
-function startDebounce(save: () => Promise<void>): void {
+function startDebounce(save: () => Promise<boolean>): void {
   clearDebounce();
   debounceTimer = setTimeout(() => {
     void save();
@@ -86,30 +87,50 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
   loadNote: async (id: string) => {
     const seq = ++loadSeq;
     clearDebounce();
-    set({ loadError: null });
+
+    const { isDirty: wasDirty, note: prevNote } = get();
+    const isSwitchingNote = prevNote !== null && prevNote.id !== id;
+
+    if (!prevNote || isSwitchingNote) {
+      set({
+        note: null,
+        notFound: false,
+        loadError: null,
+        isDirty: false,
+      });
+    } else {
+      set({ loadError: null, notFound: false });
+    }
 
     try {
       if (pendingSave) {
-        await pendingSave;
+        try {
+          await pendingSave;
+        } catch {
+          // Swallow prior pendingSave failure so loading/retrying can proceed
+        }
         if (seq !== loadSeq) return;
       }
 
-      const { isDirty, note: currentNote } = get();
       if (
-        isDirty &&
-        currentNote &&
-        (pendingSaveFailed || !matchesSnapshot(currentNote, pendingSaveSnapshot))
+        wasDirty &&
+        prevNote &&
+        (pendingSaveFailed || !matchesSnapshot(prevNote, pendingSaveSnapshot))
       ) {
-        await flushNoteToDb(currentNote);
-        if (seq !== loadSeq) return;
-        const afterFlush = get().note;
-        if (
-          afterFlush &&
-          afterFlush.id === currentNote.id &&
-          afterFlush.title === currentNote.title &&
-          afterFlush.content === currentNote.content
-        ) {
-          set({ isDirty: false });
+        try {
+          await flushNoteToDb(prevNote);
+          if (seq !== loadSeq) return;
+          if (!isSwitchingNote) {
+            const afterFlush = get().note;
+            if (afterFlush && matchesSnapshot(afterFlush, prevNote)) {
+              set({ isDirty: false });
+            }
+          }
+        } catch (err) {
+          if (!isSwitchingNote) {
+            throw err;
+          }
+          // Prior note's flush failed: do not abort loading the new note
         }
       }
 
@@ -134,6 +155,7 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
   updateContent: (content: string) => {
     const { note } = get();
     if (!note) return;
+    loadSeq++;
     set({ note: { ...note, content }, isDirty: true });
     startDebounce(get().save);
   },
@@ -141,49 +163,123 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
   updateTitle: (title: string) => {
     const { note } = get();
     if (!note) return;
+    loadSeq++;
     set({ note: { ...note, title }, isDirty: true });
     startDebounce(get().save);
   },
 
-  save: async () => {
-    const { note, isDirty } = get();
-    if (!note || !isDirty) return;
+  save: async (): Promise<boolean> => {
     clearDebounce();
+    if (pendingSave) {
+      try {
+        await pendingSave;
+      } catch {
+        // Swallow prior failure so the current note state can still be saved
+      }
+    }
+
+    const { note, isDirty } = get();
+    if (!note) return false;
+    if (!isDirty) return true;
+
     try {
       await flushNoteToDb(note);
       set((state) => {
-        if (
-          state.note &&
-          state.note.id === note.id &&
-          state.note.title === note.title &&
-          state.note.content === note.content
-        ) {
+        if (matchesSnapshot(state.note, note)) {
           return { isDirty: false, loadError: null };
         }
-        return state;
+        return state.loadError ? { loadError: null } : state;
       });
+      return true;
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to save note';
       set({ loadError: message });
+      return false;
     }
   },
 
-  cleanup: () => {
-    const seq = ++loadSeq;
-    const { isDirty, note } = get();
+  saveNoteContent: async (noteId: string, content: string): Promise<boolean> => {
+    const current = get().note;
+    if (!current || current.id !== noteId) return false;
+
+    loadSeq++;
     clearDebounce();
+    const updated: Note = { ...current, content };
+    set({ note: updated, isDirty: true, loadError: null });
+
+    if (pendingSave) {
+      try {
+        await pendingSave;
+      } catch {
+        // Swallow prior failure so checkbox toggle still persists
+      }
+    }
+
+    const latest = get().note;
+    if (!latest || latest.id !== noteId) return false;
+
+    try {
+      await flushNoteToDb(latest);
+      set((state) => {
+        if (matchesSnapshot(state.note, latest)) {
+          return { isDirty: false, loadError: null };
+        }
+        return state.loadError ? { loadError: null } : state;
+      });
+      return true;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to save note';
+      set({ loadError: message });
+      return false;
+    }
+  },
+
+  cleanup: (expectedNoteId?: string) => {
+    const seqAtCleanup = loadSeq;
+    const { isDirty, note } = get();
+    if (expectedNoteId && note?.id !== expectedNoteId) {
+      return;
+    }
+    clearDebounce();
+
+    const canApplyCleanupState = () => {
+      if (seqAtCleanup !== loadSeq) return false;
+      const current = get().note;
+      if (expectedNoteId) {
+        return current?.id === expectedNoteId;
+      }
+      return !current || current.id === note?.id;
+    };
+
     if (isDirty && note) {
-      void flushNoteToDb(note)
+      const sameInFlight =
+        pendingSave !== null &&
+        !pendingSaveFailed &&
+        matchesSnapshot(note, pendingSaveSnapshot);
+
+      const flushOp = sameInFlight
+        ? pendingSave!
+        : (async () => {
+            if (pendingSave) {
+              try {
+                await pendingSave;
+              } catch {
+                // Swallow prior failure so unmount flush can still attempt latest draft
+              }
+            }
+            if (seqAtCleanup !== loadSeq) return;
+            const latest = get().note;
+            if (!latest || latest.id !== note.id || !get().isDirty) return;
+            await flushNoteToDb(latest);
+          })();
+
+      void flushOp
         .then(() => {
-          if (seq !== loadSeq) return;
+          if (!canApplyCleanupState()) return;
           const current = get().note;
-          if (
-            current &&
-            current.id === note.id &&
-            current.title === note.title &&
-            current.content === note.content
-          ) {
+          if (current && matchesSnapshot(current, note)) {
             set({
               note: null,
               isDirty: false,
@@ -193,14 +289,19 @@ export const useNoteStore = create<NoteStoreState>((set, get) => ({
           }
         })
         .catch((err) => {
-          if (seq !== loadSeq) return;
+          if (!canApplyCleanupState()) return;
+          const current = get().note;
+          if (!current || !matchesSnapshot(current, note)) return;
           const message =
             err instanceof Error ? err.message : 'Failed to save draft';
-          set({ note, isDirty: true, loadError: message });
+          set({ note: current, isDirty: true, loadError: message });
         });
       return;
     }
-    set({ note: null, isDirty: false, notFound: false, loadError: null });
+
+    if (canApplyCleanupState()) {
+      set({ note: null, isDirty: false, notFound: false, loadError: null });
+    }
   },
 
   clearError: () => set({ loadError: null }),

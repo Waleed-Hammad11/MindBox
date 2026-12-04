@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Animated, Easing, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 
@@ -13,8 +13,8 @@ export function ScreenTransition({
   style,
   direction = 'horizontal',
 }: ScreenTransitionProps) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translate = useRef(new Animated.Value(16)).current;
+  const [opacity] = useState(() => new Animated.Value(0));
+  const [translate] = useState(() => new Animated.Value(16));
 
   useFocusEffect(
     useCallback(() => {

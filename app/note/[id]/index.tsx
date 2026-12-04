@@ -17,7 +17,12 @@ import * as Clipboard from 'expo-clipboard';
 import { Feather } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Direction, Highlight, HighlightColor } from '../../../src/data/types';
+import type {
+  Direction,
+  Highlight,
+  HighlightColor,
+  Note,
+} from '../../../src/data/types';
 import { useTheme } from '../../../src/theme';
 import {
   useNoteStore,
@@ -25,10 +30,12 @@ import {
   useFolderStore,
   getDB,
 } from '../../../src/state';
+import { useToast } from '../../../src/hooks/useToast';
 import {
   extractSectionMarkdown,
   renderCommentToHtml,
 } from '../../../src/domain/markdown';
+import { maskHtmlBlocks } from '../../../src/domain/markdown/sanitize';
 import {
   copyNoteAsMarkdown,
   exportNoteAsMarkdown,
@@ -39,12 +46,17 @@ import {
 } from '../../../src/editor/export';
 import { toggleMarkdownTask } from '../../../src/editor/transforms';
 import {
+  buildAllHighlightsShareText,
+  buildQuoteShareText,
+} from '../../../src/data/share-outgoing';
+import {
   ConfirmDialog,
   MovePicker,
+  ShareSheet,
+  type ShareSheetPayload,
   Toast,
   ScreenTransition,
   NoteNotFound,
-  type ToastTone,
 } from '../../../src/components';
 import {
   matchHighlights,
@@ -77,6 +89,54 @@ const LARGE_NOTE_ASYNC_THRESHOLD = 50_000;
 const READY_TIMEOUT_MS = 8_000;
 const EMPTY_EXCLUDE_IDS: string[] = [];
 
+function getHighlightsSignature(list: Highlight[]): string {
+  return list
+    .map((h) => `${h.id}:${h.color}:${h.comment ?? ''}`)
+    .join('|');
+}
+
+function hasLeadingH1InNote(
+  format: 'markdown' | 'html',
+  content: string,
+): boolean {
+  if (!content) return false;
+  const { masked } = maskHtmlBlocks(content, { includeCode: true });
+  if (format === 'html') {
+    return /<h1\b/i.test(masked);
+  }
+  const lines = masked.split('\n');
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\r$/, '');
+    if (fenceChar) {
+      const closeMatch = line.match(/^\s{0,3}(`+|~+)\s*$/);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (
+      fenceMatch &&
+      !(fenceMatch[1][0] === '`' && fenceMatch[2].includes('`'))
+    ) {
+      fenceChar = fenceMatch[1][0] as '`' | '~';
+      fenceLen = fenceMatch[1].length;
+      continue;
+    }
+    if (/^\s{0,3}#\s+\S/.test(line) || /<h1\b/i.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function copyTextSafely(value: string): Promise<boolean> {
   try {
     const result = await Clipboard.setStringAsync(value);
@@ -92,7 +152,8 @@ export default function ReaderScreen() {
   const router = useRouter();
   const { id, imported } = useLocalSearchParams<{ id: string; imported?: string }>();
 
-  const { note, notFound, loadError, loadNote, clearError } = useNoteStore();
+  const { note, notFound, loadError, loadNote, saveNoteContent, clearError } =
+    useNoteStore();
   const { moveItem, deleteNote } = useFolderStore();
   const {
     theme: themeMode,
@@ -102,7 +163,10 @@ export default function ReaderScreen() {
     setFontSize,
     setDirection,
   } = useSettingsStore();
+  const { toast, showToast } = useToast(3200);
 
+  const [prevId, setPrevId] = useState(id);
+  const [retainedNote, setRetainedNote] = useState<Note | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('rendered');
   const [htmlMode, setHtmlMode] = useState<HtmlViewerMode>('reader');
   const [tocVisible, setTocVisible] = useState(false);
@@ -120,29 +184,45 @@ export default function ReaderScreen() {
   } | null>(null);
 
   const [prepared, setPrepared] = useState<
-    (PreparedRenderedNote & { renderId: string }) | null
+    (PreparedRenderedNote & { renderId: string; sourceKey: string }) | null
   >(null);
   const [preparing, setPreparing] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [renderRetryTick, setRenderRetryTick] = useState(0);
-  const [loadRetryTick, setLoadRetryTick] = useState(0);
 
   const [pendingLink, setPendingLink] = useState<string | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [toast, setToast] = useState<{
-    message: string;
-    tone: ToastTone;
-    actionLabel?: string;
-    onAction?: () => void;
-  } | null>(null);
+  const [sharePayload, setSharePayload] = useState<ShareSheetPayload | null>(null);
+
+  if (prevId !== id) {
+    setPrevId(id);
+    setRetainedNote(null);
+    setInitialScrollRatio(null);
+    setPrepared(null);
+    setRenderError(null);
+    setPreparing(false);
+    setViewMode('rendered');
+    setSelection(null);
+    setSharePayload(null);
+  } else if (note && note.id === id && note !== retainedNote) {
+    setRetainedNote(note);
+  }
+
+  const activeNote =
+    notFound || (loadError && !note)
+      ? null
+      : note && note.id === id
+        ? note
+        : retainedNote && retainedNote.id === id
+          ? retainedNote
+          : null;
 
   const webViewRef = useRef<ReaderWebViewHandle | null>(null);
   const webViewReadyRef = useRef(false);
   const activeRenderIdRef = useRef<string | undefined>(undefined);
   const activeScrollRatioRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readyWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestScrollRef = useRef(0);
   const hasLoadedCleanlyRef = useRef(false);
@@ -162,37 +242,43 @@ export default function ReaderScreen() {
   const latestHighlightsRef = useRef<Highlight[]>([]);
   const shownImportToastRef = useRef(false);
   const skipHtmlReloadContentRef = useRef<string | null>(null);
-  const latestNoteRef = useRef(note);
+  const latestNoteRef = useRef(activeNote);
   const latestIdRef = useRef(id);
+  const initialScrollRatioRef = useRef(initialScrollRatio);
+  const preparedSourceKeyRef = useRef<string | null>(null);
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  const isScreenFocusedRef = useRef(true);
   const bakedSettingsRef = useRef<{
     isInteractive: boolean;
     themeMode: string;
     fontSize: number;
     direction: Direction;
-    highlightsCount: number;
+    highlightsSignature: string;
   } | null>(null);
 
-  latestNoteRef.current = note;
-  latestIdRef.current = id;
-  latestThemeRef.current = theme;
-  latestThemeModeRef.current = themeMode;
-  latestFontSizeRef.current = fontSize;
-  latestDirectionRef.current = direction;
-  latestHighlightsRef.current = highlights;
-
-  const showToast = useCallback(
-    (
-      message: string,
-      tone: ToastTone = 'success',
-      actionLabel?: string,
-      onAction?: () => void,
-    ) => {
-      setToast({ message, tone, actionLabel, onAction });
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setToast(null), 3200);
-    },
-    [],
-  );
+  useEffect(() => {
+    latestNoteRef.current = activeNote;
+    latestIdRef.current = id;
+    latestThemeRef.current = theme;
+    latestThemeModeRef.current = themeMode;
+    latestFontSizeRef.current = fontSize;
+    latestDirectionRef.current = direction;
+    latestHighlightsRef.current = highlights;
+    initialScrollRatioRef.current = initialScrollRatio;
+    preparedSourceKeyRef.current = prepared?.sourceKey ?? null;
+    viewModeRef.current = viewMode;
+  }, [
+    activeNote,
+    id,
+    theme,
+    themeMode,
+    fontSize,
+    direction,
+    highlights,
+    initialScrollRatio,
+    prepared?.sourceKey,
+    viewMode,
+  ]);
 
   const clearWatchdog = useCallback(() => {
     if (readyWatchdogRef.current !== null) {
@@ -201,128 +287,153 @@ export default function ReaderScreen() {
     }
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!id) return;
-      let active = true;
+  const runSessionLoad = useCallback(
+    (targetId: string) => {
       const seq = ++loadSeqRef.current;
       hasLoadedCleanlyRef.current = false;
-      webViewReadyRef.current = false;
-      activeRenderIdRef.current = undefined;
       clearWatchdog();
       setRenderError(null);
-      setInitialScrollRatio(null);
 
       const db = getDB();
       void Promise.all([
-        loadNote(id),
-        getScrollPosition(id).catch(() => 0),
-        db.getHighlights(id).catch(() => [] as Highlight[]),
+        loadNote(targetId),
+        getScrollPosition(targetId).catch(() => 0),
+        db.getHighlights(targetId).catch(() => [] as Highlight[]),
       ])
         .then(([, savedRatio, loadedHighlights]) => {
-          if (!active || loadSeqRef.current !== seq) return;
+          if (!isScreenFocusedRef.current || loadSeqRef.current !== seq) {
+            return;
+          }
           const stateAfterLoad = useNoteStore.getState();
-          const loadedOk = !stateAfterLoad.notFound && !stateAfterLoad.loadError;
+          const loadedOk =
+            !stateAfterLoad.notFound && !stateAfterLoad.loadError;
           hasLoadedCleanlyRef.current = loadedOk;
-          latestScrollRef.current = savedRatio;
-          activeScrollRatioRef.current = savedRatio;
           initialHighlightsRef.current = loadedHighlights;
           setHighlights(loadedHighlights);
-          setProgress(savedRatio);
-          setInitialScrollRatio(savedRatio);
+          if (initialScrollRatioRef.current === null) {
+            latestScrollRef.current = savedRatio;
+            activeScrollRatioRef.current = savedRatio;
+            setProgress(savedRatio);
+            setInitialScrollRatio(savedRatio);
+          }
         })
         .catch(() => {
-          if (!active || loadSeqRef.current !== seq) return;
-          setInitialScrollRatio(0);
+          if (!isScreenFocusedRef.current || loadSeqRef.current !== seq) {
+            return;
+          }
+          if (initialScrollRatioRef.current === null) {
+            setInitialScrollRatio(0);
+          }
         });
+    },
+    [loadNote, clearWatchdog],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!id) return;
+      isScreenFocusedRef.current = true;
+      runSessionLoad(id);
 
       return () => {
-        active = false;
+        isScreenFocusedRef.current = false;
         clearWatchdog();
         if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
         if (hasLoadedCleanlyRef.current) {
           void saveScrollPosition(id, latestScrollRef.current);
         }
       };
-    }, [id, loadNote, loadRetryTick, clearWatchdog]),
+    }, [id, runSessionLoad, clearWatchdog]),
   );
 
-  // Safe default: HTML notes open in Safe Reader ('reader') unless user opts into Original layout.
+  // HTML notes open in Original ('interactive') layout; Markdown notes open in Reading ('reader') view.
   useEffect(() => {
-    if (!note) return;
-    if (lastModeNoteIdRef.current !== note.id) {
-      lastModeNoteIdRef.current = note.id;
+    if (!activeNote) return;
+    if (lastModeNoteIdRef.current !== activeNote.id) {
+      lastModeNoteIdRef.current = activeNote.id;
       pendingCommandRef.current = null;
-      setHtmlMode('reader');
+      setHtmlMode(activeNote.format === 'html' ? 'interactive' : 'reader');
       setViewMode('rendered');
       setRenderError(null);
     }
-  }, [note]);
+  }, [activeNote]);
 
   useEffect(() => {
-    if (!note || imported !== '1' || shownImportToastRef.current) return;
+    if (!activeNote || imported !== '1' || shownImportToastRef.current) return;
     shownImportToastRef.current = true;
-    showToast(`Imported "${note.title}"`, 'success');
-  }, [note, imported, showToast]);
+    showToast(`Imported "${activeNote.title}"`, { tone: 'success' });
+  }, [activeNote, imported, showToast]);
 
-  // Single-pass note preparation; skipped completely in Source mode and protected against errors.
+  const activeId = activeNote?.id;
+  const activeTitle = activeNote?.title ?? '';
+  const activeContent = activeNote?.content ?? '';
+  const activeFormat = activeNote?.format;
+
+  // Single-pass note preparation cached across Original/Reading <-> Source toggles and unchanged Edit -> Back.
   useEffect(() => {
-    if (viewMode !== 'rendered') {
-      clearWatchdog();
-      setPreparing(false);
-      return;
-    }
-
-    if (!note || initialScrollRatio === null) {
-      setPrepared(null);
+    if (!activeId || !activeFormat || initialScrollRatio === null) {
       return;
     }
 
     if (
       skipHtmlReloadContentRef.current !== null &&
-      note.content === skipHtmlReloadContentRef.current
+      activeContent === skipHtmlReloadContentRef.current
     ) {
       skipHtmlReloadContentRef.current = null;
       return;
     }
 
+    const targetHtmlMode = activeFormat === 'html' ? htmlMode : 'reader';
+    const nextSourceKey = `${activeId}::${activeFormat}::${targetHtmlMode}::${renderRetryTick}::${activeTitle}::${activeContent}`;
+    if (preparedSourceKeyRef.current === nextSourceKey) {
+      return;
+    }
+
     const computePrepared = () => {
       try {
-        const targetHtmlMode = note.format === 'html' ? htmlMode : 'reader';
         const isInteractive =
-          note.format === 'html' && targetHtmlMode === 'interactive';
-        const nextRenderId = `${note.id}:${targetHtmlMode}:${++renderSeqRef.current}`;
-        const hasLeadingH1 =
-          note.format === 'html'
-            ? /<h1\b/i.test(note.content)
-            : /^\s*#\s+/m.test(note.content);
+          activeFormat === 'html' && targetHtmlMode === 'interactive';
+        const nextRenderId = `${activeId}:${targetHtmlMode}:${++renderSeqRef.current}`;
+        const hasLeadingH1 = hasLeadingH1InNote(activeFormat, activeContent);
 
-        const next = prepareRenderedNoteHtml(note, latestThemeRef.current, {
-          fontSize: latestFontSizeRef.current,
-          direction: latestDirectionRef.current,
-          initialScrollRatio: activeScrollRatioRef.current,
-          highlights: isInteractive ? [] : initialHighlightsRef.current,
-          includeScript: true,
-          includeHeaderStats: false,
-          suppressDuplicateTitle: hasLeadingH1,
-          htmlMode: targetHtmlMode,
-          renderId: nextRenderId,
-        });
+        const next = prepareRenderedNoteHtml(
+          {
+            title: activeTitle,
+            format: activeFormat,
+            content: activeContent,
+          },
+          latestThemeRef.current,
+          {
+            fontSize: latestFontSizeRef.current,
+            direction: latestDirectionRef.current,
+            initialScrollRatio: activeScrollRatioRef.current,
+            highlights: isInteractive ? [] : initialHighlightsRef.current,
+            includeScript: true,
+            includeHeaderStats: false,
+            suppressDuplicateTitle: hasLeadingH1,
+            htmlMode: targetHtmlMode,
+            renderId: nextRenderId,
+          },
+        );
 
         bakedSettingsRef.current = {
           isInteractive,
           themeMode: latestThemeModeRef.current,
           fontSize: latestFontSizeRef.current,
           direction: latestDirectionRef.current,
-          highlightsCount: isInteractive
-            ? 0
-            : initialHighlightsRef.current.length,
+          highlightsSignature: isInteractive
+            ? ''
+            : getHighlightsSignature(initialHighlightsRef.current),
         };
         webViewReadyRef.current = false;
         activeRenderIdRef.current = nextRenderId;
+        preparedSourceKeyRef.current = nextSourceKey;
         setRenderError(null);
-        setPrepared({ ...next, renderId: nextRenderId });
+        setPrepared({
+          ...next,
+          renderId: nextRenderId,
+          sourceKey: nextSourceKey,
+        });
         setHeadings(next.headings);
         setActiveHeadingId(next.headings[0]?.id ?? null);
         setPreparing(false);
@@ -338,16 +449,17 @@ export default function ReaderScreen() {
       }
     };
 
-    const isLarge = (note.content?.length ?? 0) >= LARGE_NOTE_ASYNC_THRESHOLD;
+    const isLarge = activeContent.length >= LARGE_NOTE_ASYNC_THRESHOLD;
     if (!isLarge) {
       computePrepared();
       return;
     }
 
     let cancelled = false;
-    setPreparing(true);
     let timerId: ReturnType<typeof setTimeout> | null = null;
     const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      setPreparing(true);
       timerId = setTimeout(() => {
         if (!cancelled) computePrepared();
       }, 16);
@@ -359,25 +471,25 @@ export default function ReaderScreen() {
       if (timerId !== null) clearTimeout(timerId);
     };
   }, [
-    note?.id,
-    note?.title,
-    note?.content,
-    note?.format,
+    activeId,
+    activeTitle,
+    activeContent,
+    activeFormat,
     initialScrollRatio,
     htmlMode,
-    viewMode,
     renderRetryTick,
     clearWatchdog,
   ]);
 
-  // Watchdog: if the WebView never sends READY in rendered mode, surface recovery UI cleanly.
+  // Watchdog: arms only when visible in rendered mode and WebView has not yet signaled READY.
   useEffect(() => {
     clearWatchdog();
     if (
       viewMode !== 'rendered' ||
       preparing ||
       renderError !== null ||
-      !prepared?.html
+      !prepared?.html ||
+      webViewReadyRef.current
     ) {
       return;
     }
@@ -385,10 +497,11 @@ export default function ReaderScreen() {
     readyWatchdogRef.current = setTimeout(() => {
       if (
         !webViewReadyRef.current &&
+        viewModeRef.current === 'rendered' &&
         activeRenderIdRef.current === expectedRenderId
       ) {
         setRenderError(
-          'Document viewer timed out before becoming ready. You can retry, open Reading view, or view raw source.',
+          'Document viewer timed out before becoming ready. You can retry or view raw source.',
         );
       }
     }, READY_TIMEOUT_MS);
@@ -403,24 +516,13 @@ export default function ReaderScreen() {
     clearWatchdog,
   ]);
 
-  const hasHtmlScripts = useMemo(
-    () =>
-      Boolean(
-        note?.format === 'html' &&
-          /<script\b|\bon[a-z]+\s*=/i.test(note.content),
-      ),
-    [note?.format, note?.content],
-  );
-
   const sourceLineCount = useMemo(
-    () => (note?.content ? note.content.split('\n').length : 0),
-    [note?.content],
+    () => (activeContent ? activeContent.split('\n').length : 0),
+    [activeContent],
   );
 
   const isOriginalMode =
-    note?.format === 'html' &&
-    viewMode === 'rendered' &&
-    htmlMode === 'interactive';
+    activeNote?.format === 'html' && htmlMode === 'interactive';
 
   const matchedHighlights = useMemo(() => {
     if (highlights.length === 0 || viewMode !== 'rendered' || isOriginalMode) {
@@ -487,7 +589,7 @@ export default function ReaderScreen() {
       const next = await getDB().getHighlights(id);
       setHighlights(next);
     } catch {
-      showToast('Failed to refresh highlights', 'error');
+      showToast('Failed to refresh highlights', { tone: 'error' });
     }
   }, [id, showToast]);
 
@@ -510,7 +612,7 @@ export default function ReaderScreen() {
       webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
       await reloadHighlights();
     } catch {
-      showToast('Could not save highlight', 'error');
+      showToast('Could not save highlight', { tone: 'error' });
     }
   };
 
@@ -525,7 +627,7 @@ export default function ReaderScreen() {
       );
       await reloadHighlights();
     } catch {
-      showToast('Could not update highlight color', 'error');
+      showToast('Could not update highlight color', { tone: 'error' });
     }
   };
 
@@ -537,7 +639,7 @@ export default function ReaderScreen() {
       await getDB().updateHighlight(hlId, { comment });
       await reloadHighlights();
     } catch {
-      showToast('Could not save comment', 'error');
+      showToast('Could not save comment', { tone: 'error' });
     }
   };
 
@@ -545,9 +647,9 @@ export default function ReaderScreen() {
     try {
       await getDB().deleteHighlight(hlId);
       await reloadHighlights();
-      showToast('Highlight removed', 'info');
+      showToast('Highlight removed', { tone: 'info' });
     } catch {
-      showToast('Could not delete highlight', 'error');
+      showToast('Could not delete highlight', { tone: 'error' });
     }
   };
 
@@ -590,7 +692,8 @@ export default function ReaderScreen() {
             }
             if (
               !baked ||
-              baked.highlightsCount !== latestHighlightsRef.current.length
+              baked.highlightsSignature !==
+                getHighlightsSignature(latestHighlightsRef.current)
             ) {
               pushHighlightsToWebView(latestHighlightsRef.current);
             }
@@ -654,7 +757,7 @@ export default function ReaderScreen() {
           void copyTextSafely(msg.code).then((ok) =>
             showToast(
               ok ? 'Code copied' : 'Failed to copy code to clipboard',
-              ok ? 'success' : 'error',
+              { tone: ok ? 'success' : 'error' },
             ),
           );
           break;
@@ -671,20 +774,17 @@ export default function ReaderScreen() {
           );
           if (nextContent !== currentNote.content) {
             skipHtmlReloadContentRef.current = nextContent;
-            useNoteStore.setState((state) =>
-              state.note && state.note.id === currentNote.id
-                ? { ...state, note: { ...state.note, content: nextContent } }
-                : state,
-            );
-            void getDB()
-              .updateNote(currentNote.id, { content: nextContent })
-              .catch(() => showToast('Failed to save checkbox change', 'error'));
+            void saveNoteContent(currentNote.id, nextContent).then((ok) => {
+              if (!ok) {
+                showToast('Failed to save checkbox change', { tone: 'error' });
+              }
+            });
           }
           break;
         }
       }
     },
-    [clearWatchdog, pushHighlightsToWebView, showToast],
+    [clearWatchdog, pushHighlightsToWebView, saveNoteContent, showToast],
   );
 
   const handleWebViewError = useCallback(
@@ -696,6 +796,34 @@ export default function ReaderScreen() {
     [clearWatchdog],
   );
 
+  const handleWebViewLoadComplete = useCallback(
+    (loadedRenderId?: string) => {
+      if (
+        loadedRenderId !== undefined &&
+        activeRenderIdRef.current !== undefined &&
+        loadedRenderId !== activeRenderIdRef.current
+      ) {
+        return;
+      }
+      if (webViewReadyRef.current || viewModeRef.current !== 'rendered') {
+        return;
+      }
+      clearWatchdog();
+      readyWatchdogRef.current = setTimeout(() => {
+        if (
+          !webViewReadyRef.current &&
+          viewModeRef.current === 'rendered' &&
+          activeRenderIdRef.current === loadedRenderId
+        ) {
+          setRenderError(
+            'Document viewer timed out before becoming ready. You can retry or view raw source.',
+          );
+        }
+      }, 1500);
+    },
+    [clearWatchdog],
+  );
+
   const handleCycleDirection = () => {
     const idx = DIRECTION_ORDER.indexOf(direction);
     const next = DIRECTION_ORDER[(idx + 1) % DIRECTION_ORDER.length];
@@ -703,83 +831,84 @@ export default function ReaderScreen() {
   };
 
   const handleCopyMarkdown = async () => {
-    if (!note) return;
-    const ok = await copyNoteAsMarkdown(note, highlights);
+    if (!activeNote) return;
+    const ok = await copyNoteAsMarkdown(activeNote, highlights);
     showToast(
       ok ? 'Copied as Markdown' : 'Copy to clipboard failed',
-      ok ? 'success' : 'error',
+      { tone: ok ? 'success' : 'error' },
     );
   };
 
-  const handleCopyRawSource = async () => {
-    if (!note) return;
-    const ok = await copyTextSafely(note.content);
+  const handleCopyRawSource = async (): Promise<boolean> => {
+    if (!activeNote) return false;
+    const ok = await copyTextSafely(activeNote.content);
     showToast(
       ok
-        ? note.format === 'html'
+        ? activeNote.format === 'html'
           ? 'Raw HTML copied'
           : 'Full source copied'
         : 'Copy to clipboard failed',
-      ok ? 'success' : 'error',
+      { tone: ok ? 'success' : 'error' },
     );
+    return ok;
   };
 
   const handleExportMarkdown = async () => {
-    if (!note) return;
-    const filename = `${sanitizeFilename(note.title)}.md`;
+    if (!activeNote) return;
+    const filename = `${sanitizeFilename(activeNote.title)}.md`;
     try {
-      await exportNoteAsMarkdown(note, highlights);
-      showToast(`Saved ${filename}`, 'success');
+      await exportNoteAsMarkdown(activeNote, highlights);
+      showToast(`Saved ${filename}`, { tone: 'success' });
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Export failed',
-        'error',
+        { tone: 'error' },
       );
     }
   };
 
   const handleExportHtml = async () => {
-    if (!note) return;
-    const filename = `${sanitizeFilename(note.title)}.html`;
+    if (!activeNote) return;
+    const filename = `${sanitizeFilename(activeNote.title)}.html`;
     try {
-      await exportNoteAsHtml(note, theme, { fontSize, direction, highlights });
-      showToast(`Saved ${filename}`, 'success');
+      await exportNoteAsHtml(activeNote, theme, { fontSize, direction, highlights });
+      showToast(`Saved ${filename}`, { tone: 'success' });
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Export failed',
-        'error',
+        { tone: 'error' },
       );
     }
   };
 
   const handleExportPdf = async () => {
-    if (!note) return;
+    if (!activeNote) return;
     try {
-      await exportNoteAsPdf(note, theme, { fontSize, direction, highlights });
-      showToast('PDF ready', 'success');
+      await exportNoteAsPdf(activeNote, theme, { fontSize, direction, highlights });
+      showToast('PDF ready', { tone: 'success' });
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'PDF export failed',
-        'error',
+        { tone: 'error' },
       );
     }
   };
 
   const handleCopySection = async (headingId: string) => {
-    if (!note) return;
-    const section = extractSectionMarkdown(note, headings, headingId);
+    if (!activeNote) return;
+    const section = extractSectionMarkdown(activeNote, headings, headingId);
     if (!section) {
-      showToast('Section text unavailable to copy', 'warning');
+      showToast('Section text unavailable to copy', { tone: 'warning' });
       return;
     }
     const ok = await copyTextSafely(section);
     showToast(
       ok
-        ? note.format === 'html'
+        ? activeNote.format === 'html'
           ? 'Section copied'
           : 'Section copied as Markdown'
         : 'Copy to clipboard failed',
-      ok ? 'success' : 'error',
+      { tone: ok ? 'success' : 'error' },
     );
   };
 
@@ -788,27 +917,30 @@ export default function ReaderScreen() {
       message: AppToReaderMessage,
       options: { forceReading?: boolean } = {},
     ) => {
-      if (!note) return;
-      const needsModeSwitch =
-        viewMode !== 'rendered' ||
-        Boolean(options.forceReading && htmlMode !== 'reader');
+      if (!activeNote) return;
+      const needsHtmlModeSwitch = Boolean(
+        options.forceReading && htmlMode !== 'reader',
+      );
 
-      if (!needsModeSwitch && webViewReadyRef.current && webViewRef.current) {
+      if (!needsHtmlModeSwitch && webViewReadyRef.current && webViewRef.current) {
+        if (viewMode !== 'rendered') {
+          setViewMode('rendered');
+        }
         webViewRef.current.sendMessage(message);
         return;
       }
 
-      pendingCommandRef.current = { noteId: note.id, message };
+      pendingCommandRef.current = { noteId: activeNote.id, message };
       webViewReadyRef.current = false;
       setRenderError(null);
-      if (options.forceReading && htmlMode !== 'reader') {
+      if (needsHtmlModeSwitch) {
         setHtmlMode('reader');
       }
       if (viewMode !== 'rendered') {
         setViewMode('rendered');
       }
     },
-    [note, viewMode, htmlMode],
+    [activeNote, viewMode, htmlMode],
   );
 
   const renderFallbackHeader = (titleText: string) => (
@@ -817,6 +949,8 @@ export default function ReaderScreen() {
         styles.fallbackHeader,
         {
           paddingTop: insets.top + 8,
+          paddingLeft: Math.max(10, insets.left),
+          paddingRight: Math.max(10, insets.right),
           backgroundColor: theme.surface,
           borderBottomColor: theme.border,
         },
@@ -861,7 +995,15 @@ export default function ReaderScreen() {
       >
         <View style={[styles.container, { backgroundColor: theme.background }]}>
           {renderFallbackHeader('Could not open note')}
-          <View style={styles.recoveryBox}>
+          <View
+            style={[
+              styles.recoveryBox,
+              {
+                paddingLeft: Math.max(28, insets.left + 16),
+                paddingRight: Math.max(28, insets.right + 16),
+              },
+            ]}
+          >
             <View
               style={[
                 styles.recoveryIconWrap,
@@ -881,7 +1023,8 @@ export default function ReaderScreen() {
                 accessibilityRole="button"
                 onPress={() => {
                   clearError();
-                  setLoadRetryTick((t) => t + 1);
+                  setInitialScrollRatio(null);
+                  if (id) runSessionLoad(id);
                 }}
                 style={[styles.recoveryBtn, { backgroundColor: theme.accent }]}
               >
@@ -908,7 +1051,7 @@ export default function ReaderScreen() {
     );
   }
 
-  if (!note || initialScrollRatio === null) {
+  if (!activeNote || initialScrollRatio === null) {
     return (
       <ScreenTransition
         direction="horizontal"
@@ -916,7 +1059,15 @@ export default function ReaderScreen() {
       >
         <View style={[styles.container, { backgroundColor: theme.background }]}>
           {renderFallbackHeader('Opening note…')}
-          <View style={styles.preparingBox}>
+          <View
+            style={[
+              styles.preparingBox,
+              {
+                paddingLeft: Math.max(24, insets.left + 16),
+                paddingRight: Math.max(24, insets.right + 16),
+              },
+            ]}
+          >
             <ActivityIndicator size="large" color={theme.accent} />
             <Text style={[styles.preparingText, { color: theme.muted }]}>
               Opening note...
@@ -939,18 +1090,18 @@ export default function ReaderScreen() {
         ]}
       >
         <ReaderTopBar
-          title={note.title}
+          title={activeNote.title}
           progress={progress}
           viewMode={viewMode}
           onToggleViewMode={(m) => {
             setSelection(null);
             setRenderError(null);
             if (m === 'source') {
-              webViewReadyRef.current = false;
+              webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
             }
             setViewMode(m);
           }}
-          isHtmlNote={note.format === 'html'}
+          isHtmlNote={activeNote.format === 'html'}
           htmlMode={htmlMode}
           onChangeHtmlMode={(nextMode) => {
             webViewReadyRef.current = false;
@@ -958,13 +1109,12 @@ export default function ReaderScreen() {
             setRenderError(null);
             setHtmlMode(nextMode);
           }}
-          hasHtmlScripts={hasHtmlScripts}
           sourceLineCount={sourceLineCount}
           onBack={() => router.back()}
           onOpenToc={() => setTocVisible(true)}
           highlightCount={highlights.length}
           onOpenNotes={() => setNotesVisible(true)}
-          onEdit={() => router.push(`/note/${note.id}/edit`)}
+          onEdit={() => router.push(`/note/${activeNote.id}/edit`)}
           onMoveNote={() => setMoveOpen(true)}
           onDeleteNote={() => setDeleteOpen(true)}
           fontSize={fontSize}
@@ -978,14 +1128,31 @@ export default function ReaderScreen() {
           onSelectTheme={(mode) => void setTheme(mode)}
           onCopyMarkdown={() => void handleCopyMarkdown()}
           onCopySource={() => void handleCopyRawSource()}
+          onShare={() =>
+            setSharePayload({
+              kind: 'note',
+              note: activeNote,
+              highlights,
+              fontSize,
+              direction,
+            })
+          }
           onExportMarkdown={() => void handleExportMarkdown()}
           onExportHtml={() => void handleExportHtml()}
           onExportPdf={() => void handleExportPdf()}
         />
 
-        {viewMode === 'rendered' ? (
-          renderError ? (
-            <View style={styles.recoveryBox}>
+        <View style={styles.viewerStage}>
+          {renderError ? (
+            <View
+              style={[
+                styles.recoveryBox,
+                {
+                  paddingLeft: Math.max(28, insets.left + 16),
+                  paddingRight: Math.max(28, insets.right + 16),
+                },
+              ]}
+            >
               <View
                 style={[
                   styles.recoveryIconWrap,
@@ -1016,29 +1183,11 @@ export default function ReaderScreen() {
                     Retry
                   </Text>
                 </TouchableOpacity>
-                {note.format === 'html' && htmlMode !== 'reader' ? (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    onPress={() => {
-                      webViewReadyRef.current = false;
-                      setRenderError(null);
-                      setHtmlMode('reader');
-                    }}
-                    style={[
-                      styles.recoverySecondaryBtn,
-                      { backgroundColor: theme.panel2, borderColor: theme.border },
-                    ]}
-                  >
-                    <Text style={[styles.recoveryBtnText, { color: theme.text }]}>
-                      Open in Reading
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
                 <TouchableOpacity
                   accessibilityRole="button"
                   onPress={() => {
-                    webViewReadyRef.current = false;
                     setRenderError(null);
+                    webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
                     setViewMode('source');
                   }}
                   style={[
@@ -1053,31 +1202,73 @@ export default function ReaderScreen() {
               </View>
             </View>
           ) : preparing || !prepared?.html ? (
-            <View style={styles.preparingBox}>
+            <View
+              style={[
+                styles.preparingBox,
+                {
+                  paddingLeft: Math.max(24, insets.left + 16),
+                  paddingRight: Math.max(24, insets.right + 16),
+                },
+              ]}
+            >
               <ActivityIndicator size="large" color={theme.accent} />
               <Text style={[styles.preparingText, { color: theme.muted }]}>
                 Preparing document...
               </Text>
             </View>
           ) : (
-            <ReaderWebView
-              ref={webViewRef}
-              html={prepared.html}
-              renderId={prepared.renderId}
-              allowScriptsSandbox={isOriginalMode}
-              onMessage={handleWebViewMessage}
-              onLoadError={handleWebViewError}
-            />
-          )
-        ) : (
-          <SourceView
-            content={note.content}
-            fontSize={fontSize}
-            direction={direction}
-            onCopyFullSource={() => void handleCopyRawSource()}
-            onScrollProgress={(ratio) => setProgress(ratio)}
-          />
-        )}
+            <View
+              collapsable={false}
+              style={[
+                styles.stageLayer,
+                viewMode === 'rendered' ? styles.stageVisible : styles.stageHidden,
+              ]}
+              pointerEvents={viewMode === 'rendered' ? 'auto' : 'none'}
+              importantForAccessibility={
+                viewMode === 'rendered' ? 'yes' : 'no-hide-descendants'
+              }
+            >
+              <ReaderWebView
+                ref={webViewRef}
+                html={prepared.html}
+                renderId={prepared.renderId}
+                allowScriptsSandbox={isOriginalMode}
+                hidden={viewMode !== 'rendered'}
+                onMessage={handleWebViewMessage}
+                onLoadError={handleWebViewError}
+                onLoadComplete={handleWebViewLoadComplete}
+              />
+            </View>
+          )}
+
+          {viewMode === 'source' ? (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                styles.sourceOverlay,
+                { backgroundColor: theme.background },
+              ]}
+            >
+              <SourceView
+                content={activeNote.content}
+                fontSize={fontSize}
+                direction={direction}
+                onCopyFullSource={handleCopyRawSource}
+                onShareSource={() =>
+                  setSharePayload({
+                    kind: 'text',
+                    title: activeNote.title || 'Note Source',
+                    subtitle:
+                      activeNote.format === 'html'
+                        ? 'Raw HTML source'
+                        : 'Markdown source',
+                    text: activeNote.content,
+                  })
+                }
+              />
+            </View>
+          ) : null}
+        </View>
 
         <SelectionToolbar
           visible={
@@ -1100,8 +1291,24 @@ export default function ReaderScreen() {
               webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
               showToast(
                 ok ? 'Selection copied' : 'Failed to copy selection',
-                ok ? 'success' : 'error',
+                { tone: ok ? 'success' : 'error' },
               );
+            });
+          }}
+          onShareSelection={() => {
+            if (!selection) return;
+            const quoteText = buildQuoteShareText(
+              selection.exact,
+              null,
+              activeNote.title,
+            );
+            setSelection(null);
+            webViewRef.current?.sendMessage({ type: 'CLEAR_SELECTION' });
+            setSharePayload({
+              kind: 'text',
+              title: 'Share selected quote',
+              subtitle: activeNote.title,
+              text: quoteText,
             });
           }}
           onDismiss={() => {
@@ -1117,6 +1324,14 @@ export default function ReaderScreen() {
             void handleUpdateHighlightComment(hlId, comment)
           }
           onOpenFullEditor={(hl) => setCommentEditorTarget({ highlight: hl })}
+          onShare={(hl) =>
+            setSharePayload({
+              kind: 'text',
+              title: 'Share highlight',
+              subtitle: activeNote.title,
+              text: buildQuoteShareText(hl.exact, hl.comment, activeNote.title),
+            })
+          }
           onDelete={(hlId) => void handleDeleteHighlight(hlId)}
           onClose={() => setEditingHighlight(null)}
         />
@@ -1160,10 +1375,12 @@ export default function ReaderScreen() {
           headings={headings}
           activeHeadingId={activeHeadingId}
           unsupportedModeReason={
-            isOriginalMode
-              ? "Outline follows headings detected in the author's layout."
-              : viewMode === 'source'
-                ? 'Selecting a heading opens Reading view and jumps there.'
+            viewMode === 'source'
+              ? activeNote.format === 'html'
+                ? 'Selecting a heading opens Original view and jumps there.'
+                : 'Selecting a heading opens Reading view and jumps there.'
+              : isOriginalMode
+                ? "Outline follows headings detected in the author's layout."
                 : null
           }
           onSelectHeading={(headingId) =>
@@ -1201,30 +1418,43 @@ export default function ReaderScreen() {
           }}
           onDelete={(hlId) => void handleDeleteHighlight(hlId)}
           onCopyAllNotes={() => {
-            const md = buildNotesSummaryMarkdown(note.title, highlights);
+            const md = buildNotesSummaryMarkdown(activeNote.title, highlights);
             void copyTextSafely(md).then((ok) =>
               showToast(
                 ok
                   ? 'Highlights copied as Markdown'
                   : 'Copy to clipboard failed',
-                ok ? 'success' : 'error',
+                { tone: ok ? 'success' : 'error' },
               ),
             );
+          }}
+          onShareAllNotes={() => {
+            const summaryText = buildAllHighlightsShareText(
+              activeNote.title,
+              highlights,
+            );
+            setNotesVisible(false);
+            setSharePayload({
+              kind: 'text',
+              title: 'Share highlights',
+              subtitle: `${highlights.length} saved highlight${highlights.length === 1 ? '' : 's'}`,
+              text: summaryText,
+            });
           }}
           onClose={() => setNotesVisible(false)}
         />
 
         <MovePicker
           visible={moveOpen}
-          itemTitle={note.title}
+          itemTitle={activeNote.title}
           excludeIds={EMPTY_EXCLUDE_IDS}
           onSelect={async (targetFolderId) => {
             try {
-              await moveItem('note', note.id, targetFolderId);
+              await moveItem('note', activeNote.id, targetFolderId);
               setMoveOpen(false);
-              showToast('Note moved', 'success');
+              showToast('Note moved', { tone: 'success' });
             } catch {
-              showToast('Could not move note', 'error');
+              showToast('Could not move note', { tone: 'error' });
             }
           }}
           onCancel={() => setMoveOpen(false)}
@@ -1232,16 +1462,16 @@ export default function ReaderScreen() {
 
         <ConfirmDialog
           visible={deleteOpen}
-          title={`Delete "${note.title}"?`}
+          title={`Delete "${activeNote.title}"?`}
           message="This permanently deletes this note and its highlights. This cannot be undone."
           onConfirm={async () => {
             try {
-              await deleteNote(note.id);
+              await deleteNote(activeNote.id);
               setDeleteOpen(false);
               router.back();
             } catch {
               setDeleteOpen(false);
-              showToast('Could not delete note', 'error');
+              showToast('Could not delete note', { tone: 'error' });
             }
           }}
           onCancel={() => setDeleteOpen(false)}
@@ -1257,9 +1487,29 @@ export default function ReaderScreen() {
           onConfirm={() => {
             const url = pendingLink;
             setPendingLink(null);
-            if (url) void Linking.openURL(url);
+            if (!url) return;
+            void Linking.canOpenURL(url)
+              .then((supported) => {
+                if (!supported) {
+                  showToast('Cannot open this link on this device', {
+                    tone: 'warning',
+                  });
+                  return;
+                }
+                return Linking.openURL(url);
+              })
+              .catch(() => {
+                showToast('Could not open link', { tone: 'error' });
+              });
           }}
           onCancel={() => setPendingLink(null)}
+        />
+
+        <ShareSheet
+          visible={sharePayload !== null}
+          payload={sharePayload}
+          onClose={() => setSharePayload(null)}
+          onFeedback={(msg, tone) => showToast(msg, { tone: tone ?? 'success' })}
         />
 
         <Toast
@@ -1276,6 +1526,27 @@ export default function ReaderScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  viewerStage: {
+    flex: 1,
+    position: 'relative',
+  },
+  stageLayer: {
+    flex: 1,
+  },
+  stageVisible: {
+    opacity: 1,
+    zIndex: 1,
+    elevation: 1,
+  },
+  stageHidden: {
+    opacity: 0,
+    zIndex: 0,
+    elevation: 0,
+  },
+  sourceOverlay: {
+    zIndex: 4,
+    elevation: 4,
+  },
   fallbackHeader: {
     flexDirection: 'row',
     alignItems: 'center',

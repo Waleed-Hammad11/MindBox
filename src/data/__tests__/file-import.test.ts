@@ -1,3 +1,4 @@
+import { NativeModules, Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { FakeDB } from '../fake-db';
@@ -7,12 +8,14 @@ import {
   importAnyFileFromUri,
   importFileContent,
   importFileFromUri,
+  isOpaqueUuidFilename,
   isSupportedTextDocument,
   LARGE_FILE_BYTES,
   MAX_ATTACHMENT_BYTES,
   MAX_FILE_BYTES,
   pickAndImportFile,
   pickAndImportFiles,
+  recoverReadableTitleFromContent,
 } from '../file-import';
 
 const mockCopy = jest.fn().mockResolvedValue(undefined);
@@ -311,5 +314,92 @@ describe('File import pipeline', () => {
     const files = await db.getFiles(folder.id);
     expect(files.map((f) => f.fileKind).sort()).toEqual(['pdf', 'word']);
     expect(mockDelete).toHaveBeenCalledTimes(3);
+  });
+
+  it('recovers readable titles only for opaque UUID or generic filenames and preserves real names verbatim', async () => {
+    expect(
+      isOpaqueUuidFilename('9ee718c6-5f8f-4dc3-a412-728812345678.md'),
+    ).toBe(true);
+    expect(isOpaqueUuidFilename('Algorithm Notes.html')).toBe(false);
+    expect(
+      recoverReadableTitleFromContent('# Distributed Systems\nNotes', 'markdown'),
+    ).toBe('Distributed Systems');
+
+    const uuidMd = await importFileContent(db, {
+      content: '# Distributed Systems\nConsensus notes',
+      fileName: '9ee718c6-5f8f-4dc3-a412-728812345678.md',
+      folderId: null,
+      mimeType: 'text/markdown',
+    });
+    expect(uuidMd.note.title).toBe('Distributed Systems');
+
+    const genericHtml = await importFileContent(db, {
+      content: '<html><head><title>OS Scheduling</title></head><body></body></html>',
+      fileName: 'shared_file.html',
+      folderId: null,
+      mimeType: 'text/html',
+    });
+    expect(genericHtml.note.title).toBe('OS Scheduling');
+
+    const realHtml = await importFileContent(db, {
+      content: '<html><head><title>Ignored Title</title></head><body></body></html>',
+      fileName: 'Algorithm Notes.html',
+      folderId: null,
+      mimeType: 'text/html',
+    });
+    expect(realHtml.note.title).toBe('Algorithm Notes');
+  });
+
+  it('uses inspectContentUri in pickAndImportFiles on Android when asset.name is an opaque UUID', async () => {
+    const originalOS = Platform.OS;
+    const originalNative = NativeModules.MindBoxShareIntent;
+    const inspectMock = jest.fn().mockResolvedValue({
+      fileName: 'Slides.pptx',
+      mimeType:
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      sizeBytes: 4096,
+    });
+    Platform.OS = 'android';
+    NativeModules.MindBoxShareIntent = { inspectContentUri: inspectMock };
+
+    try {
+      const mockedPick = DocumentPicker.getDocumentAsync as jest.Mock;
+      mockedPick.mockResolvedValueOnce({
+        canceled: false,
+        assets: [
+          {
+            name: '9ee718c6-5f8f-4dc3-a412-728812345678.pptx',
+            uri: 'content://com.whatsapp.provider.media/item/9ee718c6-5f8f-4dc3-a412-728812345678',
+            mimeType:
+              'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            size: 4096,
+            lastModified: 1,
+          },
+          {
+            name: 'Algorithm Notes.html',
+            uri: 'content://com.android.providers.downloads/document/12',
+            mimeType: 'text/html',
+            size: 128,
+            lastModified: 2,
+          },
+        ],
+      });
+
+      const res = await pickAndImportFiles(db, null);
+      expect(res.canceled).toBe(false);
+      expect(inspectMock).toHaveBeenCalledTimes(1);
+      expect(inspectMock).toHaveBeenCalledWith(
+        'content://com.whatsapp.provider.media/item/9ee718c6-5f8f-4dc3-a412-728812345678',
+      );
+      if (!res.canceled) {
+        expect(res.items[0].kind).toBe('file');
+        expect(res.items[0].fileName).toBe('Slides.pptx');
+        expect(res.items[1].kind).toBe('note');
+        expect(res.items[1].fileName).toBe('Algorithm Notes.html');
+      }
+    } finally {
+      Platform.OS = originalOS;
+      NativeModules.MindBoxShareIntent = originalNative;
+    }
   });
 });

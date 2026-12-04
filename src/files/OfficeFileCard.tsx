@@ -1,11 +1,13 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { FolderFile } from '../data/types';
 import { formatFileSize } from '../data/file-storage';
 import { formatEditedTime } from '../utils/date';
 import { getFileVisualMeta } from '../components/FileCard';
+import { formatDisplayFileName } from './OfficeFallbackView';
 
 interface OfficeFileCardProps {
   file: FolderFile;
@@ -23,10 +25,22 @@ export function OfficeFileCard({
   onMove,
 }: OfficeFileCardProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const meta = getFileVisualMeta(file.fileKind, file.extension);
+  const displayName = formatDisplayFileName(file);
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
+    <ScrollView
+      style={[styles.scroll, { backgroundColor: theme.background }]}
+      contentContainerStyle={[
+        styles.container,
+        {
+          paddingLeft: Math.max(20, insets.left + 12),
+          paddingRight: Math.max(20, insets.right + 12),
+          paddingBottom: Math.max(20, insets.bottom + 12),
+        },
+      ]}
+    >
       <View
         style={[
           styles.card,
@@ -38,8 +52,7 @@ export function OfficeFileCard({
         </View>
 
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={2}>
-          {file.name}
-          {file.extension}
+          {displayName}
         </Text>
 
         <Text style={[styles.meta, { color: theme.muted }]}>
@@ -56,12 +69,16 @@ export function OfficeFileCard({
         </Text>
 
         <TouchableOpacity
-          style={[styles.primaryBtn, { backgroundColor: theme.h2 }]}
+          style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
           onPress={onOpenExternal}
           activeOpacity={0.82}
+          accessibilityRole="button"
+          accessibilityLabel="Open with App"
         >
-          <Feather name="external-link" size={18} color="#fff" />
-          <Text style={styles.primaryBtnText}>Open with App</Text>
+          <Feather name="external-link" size={18} color={theme.onAccent} />
+          <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+            Open with App
+          </Text>
         </TouchableOpacity>
 
         <View style={styles.secondaryRow}>
@@ -72,6 +89,8 @@ export function OfficeFileCard({
             ]}
             onPress={onShare}
             activeOpacity={0.78}
+            accessibilityRole="button"
+            accessibilityLabel="Share"
           >
             <Feather name="share-2" size={16} color={theme.text} />
             <Text style={[styles.secondaryText, { color: theme.text }]}>Share</Text>
@@ -84,22 +103,27 @@ export function OfficeFileCard({
             ]}
             onPress={onMove}
             activeOpacity={0.78}
+            accessibilityRole="button"
+            accessibilityLabel="Move"
           >
             <Feather name="folder" size={16} color={theme.text} />
             <Text style={[styles.secondaryText, { color: theme.text }]}>Move</Text>
           </TouchableOpacity>
         </View>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  scroll: {
     flex: 1,
+  },
+  container: {
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    paddingVertical: 20,
   },
   card: {
     width: '100%',
@@ -145,11 +169,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     minHeight: 48,
+    minWidth: 44,
     borderRadius: 12,
     marginBottom: 10,
   },
   primaryBtnText: {
-    color: '#fff',
     fontSize: 15.5,
     fontWeight: '700',
   },
@@ -165,6 +189,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 7,
     minHeight: 44,
+    minWidth: 44,
     borderRadius: 12,
     borderWidth: 1,
   },

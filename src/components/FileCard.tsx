@@ -1,9 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { FileKind, FolderFile } from '../data/types';
 import { formatFileSize } from '../data/file-storage';
+import { detectTextDirection } from '../editor/direction';
 import { formatEditedTime } from '../utils/date';
 import { IconBadge } from './IconBadge';
 import { AnimatedPressable } from './AnimatedPressable';
@@ -81,19 +83,32 @@ export function getFileVisualMeta(
 
 export function FileCard({ file, onPress, onLongPress }: FileCardProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const meta = getFileVisualMeta(file.fileKind, file.extension);
   const subtitleParts = [
     meta.label,
     file.sizeBytes > 0 ? formatFileSize(file.sizeBytes) : null,
     formatEditedTime(file.updatedAt),
   ].filter(Boolean);
+  const subtitle = subtitleParts.join(' · ');
+  const titleDirection = detectTextDirection(file.name);
 
   return (
     <AnimatedPressable
-      style={[styles.row, { borderBottomColor: theme.border }]}
+      style={[
+        styles.row,
+        {
+          borderBottomColor: theme.border,
+          paddingLeft: 16 + insets.left,
+          paddingRight: 16 + insets.right,
+        },
+      ]}
       onPress={onPress}
       onLongPress={onLongPress}
       scaleTo={0.985}
+      accessibilityRole="button"
+      accessibilityLabel={`File ${file.name}, ${subtitle}`}
+      accessibilityHint="Double tap and hold for options"
     >
       <IconBadge
         name={meta.icon}
@@ -101,11 +116,17 @@ export function FileCard({ file, onPress, onLongPress }: FileCardProps) {
         backgroundColor={meta.backgroundColor}
       />
       <View style={styles.info}>
-        <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+        <Text
+          style={[
+            styles.title,
+            { color: theme.text, writingDirection: titleDirection },
+          ]}
+          numberOfLines={1}
+        >
           {file.name}
         </Text>
         <Text style={[styles.subtitle, { color: theme.muted }]} numberOfLines={1}>
-          {subtitleParts.join(' · ')}
+          {subtitle}
         </Text>
       </View>
     </AnimatedPressable>
@@ -116,7 +137,6 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     minHeight: 62,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import {
@@ -17,7 +17,10 @@ import {
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, darkTheme, getThemeByMode } from '../src/theme';
 import { getDB, initializeDB, useFolderStore, useSettingsStore } from '../src/state';
-import { cleanupStaleCaches } from '../src/data/file-storage';
+import {
+  cleanupStaleCaches,
+  reconcileOrphanedStoredFiles,
+} from '../src/data/file-storage';
 import {
   consumeNativePendingShare,
   discardShareBatch,
@@ -27,87 +30,122 @@ import {
   type IncomingSharePayload,
 } from '../src/data/intent-handler';
 import { MovePicker } from '../src/components';
+import { ErrorBoundary } from '../src/components/ErrorBoundary';
 
 const EMPTY_EXCLUDE_IDS: string[] = [];
 
 export default function RootLayout() {
   const router = useRouter();
+  const pathname = usePathname();
   const [dbReady, setDbReady] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const { theme, loaded, loadSettings } = useSettingsStore();
   const [pendingShareQueue, setPendingShareQueue] = useState<
     IncomingSharePayload[]
   >([]);
-  const processingShareRef = useRef(false);
+  const routerRef = useRef(router);
+  const pathnameRef = useRef(pathname);
+  const viewQueueRef = useRef<IncomingSharePayload[]>([]);
+  const drainingViewRef = useRef(false);
+  const importChainRef = useRef<Promise<void>>(Promise.resolve());
+  const handledBatchesRef = useRef(new WeakSet<IncomingSharePayload>());
+  const initialUrlCheckedRef = useRef(false);
   const initializingRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
+    routerRef.current = router;
+  }, [router]);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
     mountedRef.current = true;
+    const viewQueue = viewQueueRef.current;
     return () => {
       mountedRef.current = false;
+      while (viewQueue.length > 0) {
+        const leftover = viewQueue.shift();
+        if (leftover) discardShareBatch(leftover);
+      }
     };
   }, []);
 
-  const initApp = useCallback(async () => {
+  const initApp = useCallback(() => {
     if (initializingRef.current) return;
     initializingRef.current = true;
-    setDbError(null);
-    try {
-      await initializeDB();
-      await loadSettings();
-      if (mountedRef.current) {
-        setDbReady(true);
-      }
-    } catch (err) {
-      if (mountedRef.current) {
-        setDbError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to initialize local database.',
-        );
-      }
-    } finally {
-      initializingRef.current = false;
-    }
+    initializeDB()
+      .then(() => loadSettings())
+      .then(() => {
+        if (mountedRef.current) {
+          setDbError(null);
+          setDbReady(true);
+        }
+      })
+      .catch((err: unknown) => {
+        if (mountedRef.current) {
+          setDbError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to initialize local database.',
+          );
+        }
+      })
+      .finally(() => {
+        initializingRef.current = false;
+      });
   }, [loadSettings]);
 
   useEffect(() => {
-    void initApp();
+    initApp();
   }, [initApp]);
 
   useEffect(() => {
     if (!dbReady || !loaded) return;
     void cleanupStaleCaches();
+    void (async () => {
+      try {
+        const db = getDB() as ReturnType<typeof getDB> & {
+          getAllFileUris?: () => Promise<string[]>;
+        };
+        let activeUris: string[];
+        if (typeof db.getAllFileUris === 'function') {
+          activeUris = await db.getAllFileUris();
+        } else {
+          const folders = await db.getAllFolders();
+          const fileBatches = await Promise.all([
+            db.getFiles(null),
+            ...folders.map((f) => db.getFiles(f.id)),
+          ]);
+          activeUris = fileBatches.flat().map((f) => f.localUri);
+        }
+        await reconcileOrphanedStoredFiles(new Set(activeUris));
+      } catch {
+        // Non-blocking startup orphan reconciliation
+      }
+    })();
   }, [dbReady, loaded]);
 
-  const queueSharePayload = useCallback(
-    (payload: IncomingSharePayload | null): boolean => {
-      if (!payload) return false;
-      if (payload.error) {
-        discardShareBatch(payload);
-        Alert.alert('Cannot open file', payload.error);
-        return false;
-      }
-      const items = normalizeShareItems(payload);
-      if (items.length === 0) {
-        discardShareBatch(payload);
-        return false;
-      }
-      setPendingShareQueue((prev) => [...prev, payload]);
-      return true;
+  const runSerializedImport = useCallback(
+    (task: () => Promise<void>): Promise<void> => {
+      const next = importChainRef.current.then(task, task);
+      importChainRef.current = next.catch(() => {});
+      return next;
     },
     [],
   );
 
-  const activePendingShare = pendingShareQueue[0] ?? null;
-
-  const handleConfirmImportFolder = useCallback(
-    async (targetFolderId: string | null) => {
-      const payloadToImport = pendingShareQueue[0];
-      if (!payloadToImport || processingShareRef.current) return;
-      setPendingShareQueue((prev) => prev.slice(1));
-      processingShareRef.current = true;
+  const importSharePayloadToFolder = useCallback(
+    async (
+      payloadToImport: IncomingSharePayload,
+      targetFolderId: string | null,
+    ) => {
+      if (!mountedRef.current) {
+        discardShareBatch(payloadToImport);
+        return;
+      }
       try {
         const { items: imported, partialErrors } =
           await handleIncomingShareBatchDetailed(
@@ -127,24 +165,102 @@ export default function RootLayout() {
         if (imported.length === 1) {
           const single = imported[0];
           if (single.kind === 'note') {
-            router.push(`/note/${single.note.id}?imported=1`);
+            routerRef.current.push(`/note/${single.note.id}?imported=1`);
           } else {
-            router.push(`/file/${single.file.id}?imported=1`);
+            routerRef.current.push(`/file/${single.file.id}?imported=1`);
           }
         } else if (targetFolderId) {
-          router.push(`/folder/${targetFolderId}`);
-        } else {
-          router.replace('/');
+          const folderRoute = `/folder/${targetFolderId}` as const;
+          if (pathnameRef.current !== folderRoute) {
+            routerRef.current.push(folderRoute);
+          }
+        } else if (pathnameRef.current !== '/') {
+          routerRef.current.replace('/');
         }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Unable to save shared file(s).';
         Alert.alert('Import failed', msg);
-      } finally {
-        processingShareRef.current = false;
       }
     },
-    [pendingShareQueue, router],
+    [],
+  );
+
+  const drainViewQueue = useCallback(async () => {
+    if (drainingViewRef.current) return;
+    drainingViewRef.current = true;
+    try {
+      while (viewQueueRef.current.length > 0) {
+        const nextViewPayload = viewQueueRef.current.shift()!;
+        if (!mountedRef.current) {
+          discardShareBatch(nextViewPayload);
+          continue;
+        }
+        await runSerializedImport(async () => {
+          const activeFolderId =
+            useFolderStore.getState().currentFolderId ?? null;
+          await importSharePayloadToFolder(nextViewPayload, activeFolderId);
+        });
+      }
+    } finally {
+      drainingViewRef.current = false;
+      if (mountedRef.current && viewQueueRef.current.length > 0) {
+        void drainViewQueue();
+      }
+    }
+  }, [importSharePayloadToFolder, runSerializedImport]);
+
+  const queueSharePayload = useCallback(
+    (payload: IncomingSharePayload | null): boolean => {
+      if (!payload) return false;
+      if (payload.error) {
+        discardShareBatch(payload);
+        Alert.alert('Cannot open file', payload.error);
+        return false;
+      }
+      const items = normalizeShareItems(payload);
+      if (items.length === 0 || items.every((item) => Boolean(item.error))) {
+        const errMessage = items
+          .map((item) => item.error)
+          .filter((msg): msg is string => Boolean(msg))
+          .join('\n');
+        discardShareBatch(payload);
+        if (errMessage) {
+          Alert.alert('Cannot open file', errMessage);
+        }
+        return false;
+      }
+      if (payload.action === 'view') {
+        viewQueueRef.current.push(payload);
+        void drainViewQueue();
+        return true;
+      }
+      setPendingShareQueue((prev) => [...prev, payload]);
+      return true;
+    },
+    [drainViewQueue],
+  );
+
+  const activePendingShare = pendingShareQueue[0] ?? null;
+
+  const handleConfirmImportFolder = useCallback(
+    async (targetFolderId: string | null) => {
+      const payloadToImport = activePendingShare;
+      if (
+        !payloadToImport ||
+        handledBatchesRef.current.has(payloadToImport)
+      ) {
+        return;
+      }
+      handledBatchesRef.current.add(payloadToImport);
+      setPendingShareQueue((prev) =>
+        prev.filter((item) => item !== payloadToImport),
+      );
+      await runSerializedImport(() =>
+        importSharePayloadToFolder(payloadToImport, targetFolderId),
+      );
+    },
+    [activePendingShare, importSharePayloadToFolder, runSerializedImport],
   );
 
   useEffect(() => {
@@ -166,7 +282,7 @@ export default function RootLayout() {
 
     const urlSub = Linking.addEventListener('url', ({ url }) => {
       if (isFileShareUrl(url)) {
-        queueSharePayload({ uri: url });
+        queueSharePayload({ uri: url, action: 'view' });
       }
     });
 
@@ -195,12 +311,13 @@ export default function RootLayout() {
 
     const checkPendingNativeOrLink = async () => {
       const handledNative = await drainNativeShares();
-      if (!active) return;
+      if (!active || initialUrlCheckedRef.current) return;
+      initialUrlCheckedRef.current = true;
       try {
         const initialUrl = await Linking.getInitialURL();
         if (!active) return;
         if (!handledNative && initialUrl && isFileShareUrl(initialUrl)) {
-          queueSharePayload({ uri: initialUrl });
+          queueSharePayload({ uri: initialUrl, action: 'view' });
         }
       } catch {
         // Ignore Linking errors on startup
@@ -226,7 +343,10 @@ export default function RootLayout() {
             <Text style={styles.errorMessage}>{dbError}</Text>
             <TouchableOpacity
               style={styles.retryBtn}
-              onPress={() => void initApp()}
+              onPress={() => {
+                setDbError(null);
+                initApp();
+              }}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel="Retry database initialization"
@@ -260,22 +380,25 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider mode={theme}>
         <StatusBar style={activeTheme.isDark ? 'light' : 'dark'} />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: activeTheme.background },
-            animation: 'ios_from_right',
-            animationDuration: 260,
-            gestureEnabled: true,
-          }}
-        >
-          <Stack.Screen name="index" />
-          <Stack.Screen name="folder/[id]" />
-          <Stack.Screen name="search" options={{ presentation: 'modal' }} />
-          <Stack.Screen name="note/[id]/index" />
-          <Stack.Screen name="note/[id]/edit" />
-          <Stack.Screen name="file/[id]" />
-        </Stack>
+        <ErrorBoundary onGoHome={() => router.replace('/')}>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: activeTheme.background },
+              animation: 'ios_from_right',
+              animationDuration: 260,
+              gestureEnabled: true,
+            }}
+          >
+            <Stack.Screen name="index" />
+            <Stack.Screen name="folder/[id]" />
+            <Stack.Screen name="search" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="note/[id]/index" />
+            <Stack.Screen name="note/[id]/edit" />
+            <Stack.Screen name="file/[id]" />
+            <Stack.Screen name="+not-found" />
+          </Stack>
+        </ErrorBoundary>
 
         <MovePicker
           visible={activePendingShare !== null && pendingItems.length > 0}
@@ -284,10 +407,18 @@ export default function RootLayout() {
           excludeIds={EMPTY_EXCLUDE_IDS}
           onSelect={(folderId) => void handleConfirmImportFolder(folderId)}
           onCancel={() => {
-            if (activePendingShare) {
-              discardShareBatch(activePendingShare);
+            const payloadToCancel = activePendingShare;
+            if (
+              !payloadToCancel ||
+              handledBatchesRef.current.has(payloadToCancel)
+            ) {
+              return;
             }
-            setPendingShareQueue((prev) => prev.slice(1));
+            handledBatchesRef.current.add(payloadToCancel);
+            discardShareBatch(payloadToCancel);
+            setPendingShareQueue((prev) =>
+              prev.filter((item) => item !== payloadToCancel),
+            );
           }}
         />
       </ThemeProvider>

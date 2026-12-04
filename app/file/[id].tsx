@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,8 +16,8 @@ import type { FolderFile } from '../../src/data/types';
 import {
   formatFileSize,
   openFileWithExternalApp,
-  shareStoredFile,
 } from '../../src/data/file-storage';
+import { useToast } from '../../src/hooks/useToast';
 import {
   ActionMenu,
   ConfirmDialog,
@@ -18,12 +25,17 @@ import {
   MovePicker,
   NoteNotFound,
   ScreenTransition,
+  ShareSheet,
   Toast,
 } from '../../src/components';
 import { PdfViewer } from '../../src/files/PdfViewer';
 import { ImageViewer } from '../../src/files/ImageViewer';
 import { DataFileViewer } from '../../src/files/DataFileViewer';
 import { OfficeFileCard } from '../../src/files/OfficeFileCard';
+import { PptxViewer } from '../../src/files/PptxViewer';
+import { XlsxViewer } from '../../src/files/XlsxViewer';
+
+const EMPTY_EXCLUDE_IDS: string[] = [];
 
 export default function FileViewerScreen() {
   const theme = useTheme();
@@ -31,52 +43,60 @@ export default function FileViewerScreen() {
   const router = useRouter();
   const { id, imported } = useLocalSearchParams<{ id: string; imported?: string }>();
   const { renameFile, deleteFile, moveItem } = useFolderStore();
+  const { toast, showToast } = useToast();
 
   const [file, setFile] = useState<FolderFile | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shownImportRef = useRef(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
-  }, []);
+  const shownImportRef = useRef(false);
+  const busyRef = useRef(false);
+
+  const handleGoBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
 
   const loadFile = useCallback(async () => {
     if (!id) {
+      setLoadError(null);
       setNotFound(true);
       return;
     }
-    const db = getDB();
-    const found = await db.getFile(id);
-    if (!found) {
-      setFile(null);
-      setNotFound(true);
-      return;
-    }
-    setNotFound(false);
-    setFile(found);
-    if (found.folderId) {
-      const path = await db.getFolderPath(found.folderId);
-      setFolderPath(path.map((f) => f.name).join(' › '));
-    } else {
-      setFolderPath('');
+    setLoadError(null);
+    try {
+      const db = getDB();
+      const found = await db.getFile(id);
+      if (!found) {
+        setFile(null);
+        setNotFound(true);
+        return;
+      }
+      setNotFound(false);
+      setFile(found);
+      if (found.folderId) {
+        const path = await db.getFolderPath(found.folderId);
+        setFolderPath(path.map((f) => f.name).join(' › '));
+      } else {
+        setFolderPath('');
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load file.');
     }
   }, [id]);
 
   useFocusEffect(
     useCallback(() => {
       void loadFile();
-      return () => {
-        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      };
     }, [loadFile]),
   );
 
@@ -98,17 +118,109 @@ export default function FileViewerScreen() {
     }
   };
 
-  const handleShare = async () => {
+  const handleShare = () => {
     if (!file) return;
+    setShareOpen(true);
+  };
+
+  const handleRenameSubmit = async (nextName: string) => {
+    if (!file || busyRef.current) return;
+    busyRef.current = true;
     try {
-      await shareStoredFile(file);
+      await renameFile(file.id, nextName);
+      setRenameOpen(false);
+      await loadFile();
+      showToast('Renamed');
     } catch (err) {
       Alert.alert(
-        'Share failed',
-        err instanceof Error ? err.message : 'Unable to share file.',
+        'Rename failed',
+        err instanceof Error ? err.message : 'Unable to rename file.',
       );
+    } finally {
+      busyRef.current = false;
     }
   };
+
+  const handleMoveSelect = async (targetFolderId: string | null) => {
+    if (!file || busyRef.current) return;
+    busyRef.current = true;
+    try {
+      await moveItem('file', file.id, targetFolderId);
+      setMoveOpen(false);
+      await loadFile();
+      showToast('File moved');
+    } catch (err) {
+      Alert.alert(
+        'Move failed',
+        err instanceof Error ? err.message : 'Unable to move file.',
+      );
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!file || busyRef.current) return;
+    busyRef.current = true;
+    try {
+      await deleteFile(file.id);
+      setDeleteOpen(false);
+      handleGoBack();
+    } catch (err) {
+      Alert.alert(
+        'Delete failed',
+        err instanceof Error ? err.message : 'Unable to delete file.',
+      );
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  if (loadError) {
+    return (
+      <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
+        <View
+          style={[
+            styles.stateCenter,
+            {
+              backgroundColor: theme.background,
+              paddingTop: Math.max(24, insets.top),
+              paddingBottom: Math.max(24, insets.bottom),
+              paddingLeft: Math.max(24, insets.left),
+              paddingRight: Math.max(24, insets.right),
+            },
+          ]}
+        >
+          <Feather name="alert-circle" size={38} color={theme.danger} />
+          <Text style={[styles.stateTitle, { color: theme.text }]}>
+            Could not open file
+          </Text>
+          <Text style={[styles.stateMsg, { color: theme.muted }]}>{loadError}</Text>
+          <View style={styles.stateActions}>
+            <TouchableOpacity
+              onPress={handleGoBack}
+              style={[
+                styles.stateBtn,
+                { backgroundColor: theme.panel2, borderColor: theme.border, borderWidth: 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+            >
+              <Text style={[styles.stateBtnText, { color: theme.text }]}>Back</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => void loadFile()}
+              style={[styles.stateBtn, { backgroundColor: theme.accent }]}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading file"
+            >
+              <Text style={[styles.stateBtnText, { color: theme.onAccent }]}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScreenTransition>
+    );
+  }
 
   if (notFound) {
     return (
@@ -121,7 +233,9 @@ export default function FileViewerScreen() {
   if (!file) {
     return (
       <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
-        <View style={[styles.container, { backgroundColor: theme.background }]} />
+        <View style={[styles.stateCenter, { backgroundColor: theme.background }]}>
+          <ActivityIndicator size="large" color={theme.h2} />
+        </View>
       </ScreenTransition>
     );
   }
@@ -139,6 +253,12 @@ export default function FileViewerScreen() {
     }
     if (isCsvOrData) {
       return <DataFileViewer file={file} />;
+    }
+    if (file.fileKind === 'powerpoint') {
+      return <PptxViewer file={file} />;
+    }
+    if (file.fileKind === 'excel') {
+      return <XlsxViewer file={file} />;
     }
     return (
       <OfficeFileCard
@@ -165,13 +285,16 @@ export default function FileViewerScreen() {
             {
               backgroundColor: theme.panel,
               borderBottomColor: theme.border,
-              paddingTop: Math.max(10, insets.top + 6),
+              paddingTop: Math.max(8, insets.top + 4),
+              paddingLeft: Math.max(6, insets.left),
+              paddingRight: Math.max(6, insets.right),
             },
           ]}
         >
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={handleGoBack}
             style={styles.iconBtn}
+            accessibilityRole="button"
             accessibilityLabel="Back"
           >
             <Feather name="chevron-left" size={24} color={theme.text} />
@@ -189,6 +312,7 @@ export default function FileViewerScreen() {
           <TouchableOpacity
             onPress={() => void handleOpenExternal()}
             style={styles.iconBtn}
+            accessibilityRole="button"
             accessibilityLabel="Open with external app"
           >
             <Feather name="external-link" size={19} color={theme.text} />
@@ -197,6 +321,7 @@ export default function FileViewerScreen() {
           <TouchableOpacity
             onPress={() => void handleShare()}
             style={styles.iconBtn}
+            accessibilityRole="button"
             accessibilityLabel="Share file"
           >
             <Feather name="share-2" size={19} color={theme.text} />
@@ -205,6 +330,7 @@ export default function FileViewerScreen() {
           <TouchableOpacity
             onPress={() => setMenuOpen(true)}
             style={styles.iconBtn}
+            accessibilityRole="button"
             accessibilityLabel="More options"
           >
             <Feather name="more-vertical" size={20} color={theme.text} />
@@ -252,25 +378,15 @@ export default function FileViewerScreen() {
           title="Rename file"
           initialValue={file.name}
           submitLabel="Save"
-          onSubmit={async (nextName) => {
-            await renameFile(file.id, nextName);
-            setRenameOpen(false);
-            await loadFile();
-            showToast('Renamed');
-          }}
+          onSubmit={(nextName) => void handleRenameSubmit(nextName)}
           onCancel={() => setRenameOpen(false)}
         />
 
         <MovePicker
           visible={moveOpen}
           itemTitle={file.name}
-          excludeIds={[]}
-          onSelect={async (targetFolderId) => {
-            await moveItem('file', file.id, targetFolderId);
-            setMoveOpen(false);
-            await loadFile();
-            showToast('File moved');
-          }}
+          excludeIds={EMPTY_EXCLUDE_IDS}
+          onSelect={(targetFolderId) => void handleMoveSelect(targetFolderId)}
           onCancel={() => setMoveOpen(false)}
         />
 
@@ -278,15 +394,22 @@ export default function FileViewerScreen() {
           visible={deleteOpen}
           title={`Delete "${file.name}"?`}
           message="This permanently removes this file from MindBox. This cannot be undone."
-          onConfirm={async () => {
-            await deleteFile(file.id);
-            setDeleteOpen(false);
-            router.back();
-          }}
+          onConfirm={() => void handleDeleteConfirm()}
           onCancel={() => setDeleteOpen(false)}
         />
 
-        <Toast visible={toast !== null} message={toast ?? ''} />
+        <ShareSheet
+          visible={shareOpen}
+          payload={{ kind: 'file', file }}
+          onClose={() => setShareOpen(false)}
+          onFeedback={(msg, tone) => showToast(msg, { tone: tone ?? 'success' })}
+        />
+
+        <Toast
+          visible={toast !== null}
+          message={toast?.message ?? ''}
+          tone={toast?.tone ?? 'success'}
+        />
       </View>
     </ScreenTransition>
   );
@@ -294,6 +417,40 @@ export default function FileViewerScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  stateCenter: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    gap: 10,
+  },
+  stateTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  stateMsg: {
+    fontSize: 13.5,
+    textAlign: 'center',
+    maxWidth: 320,
+    marginBottom: 6,
+  },
+  stateActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  stateBtn: {
+    minWidth: 96,
+    minHeight: 44,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stateBtnText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -302,8 +459,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
-    minWidth: 42,
-    minHeight: 42,
+    minWidth: 44,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },

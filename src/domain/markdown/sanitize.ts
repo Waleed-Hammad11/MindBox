@@ -149,6 +149,29 @@ function sanitizeInlineStyleAttr(styleVal: string): string {
   return sanitizeCssText(styleVal).trim();
 }
 
+const PRE_EXTRACT_STYLE_AND_RAW_RE =
+  /<!--[\s\S]*?-->|<script\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/script(?:\s[^>]*)?>|$)|<textarea\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/textarea(?:\s[^>]*)?>|$)|<title\b(?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?(?:<\/title(?:\s[^>]*)?>|$)|<style\b(?:"[^"]*"|'[^']*'|[^>"'])*>([\s\S]*?)<\/style>/gi;
+
+function extractBodyInnerHtml(html: string): string {
+  HTML_TAG_WITH_ATTRS_RE.lastIndex = 0;
+  let bodyContentStart = -1;
+  let bodyContentEnd = -1;
+  let m: RegExpExecArray | null;
+  while ((m = HTML_TAG_WITH_ATTRS_RE.exec(html)) !== null) {
+    if (m[2].toLowerCase() !== 'body') continue;
+    const isClose = m[1] === '/';
+    if (!isClose && bodyContentStart === -1) {
+      bodyContentStart = HTML_TAG_WITH_ATTRS_RE.lastIndex;
+    } else if (isClose && bodyContentStart !== -1) {
+      bodyContentEnd = m.index;
+    }
+  }
+  if (bodyContentStart !== -1 && bodyContentEnd !== -1 && bodyContentEnd >= bodyContentStart) {
+    return html.slice(bodyContentStart, bodyContentEnd);
+  }
+  return html;
+}
+
 /**
  * Cleans raw HTML before rendering in the Reader WebView.
  * Strips scripts, iframes, forms, external images, event handlers, and javascript: links,
@@ -156,9 +179,11 @@ function sanitizeInlineStyleAttr(styleVal: string): string {
  */
 export function cleanHtml(rawHtml: string): string {
   const preservedStyles: string[] = [];
+  PRE_EXTRACT_STYLE_AND_RAW_RE.lastIndex = 0;
   const withoutRawStyles = rawHtml.replace(
-    /<style\b[^>]*>([\s\S]*?)<\/style>/gi,
-    (_m, cssBody: string) => {
+    PRE_EXTRACT_STYLE_AND_RAW_RE,
+    (_m, cssBody: string | undefined) => {
+      if (cssBody === undefined) return '';
       const cleanedCss = sanitizeCssText(cssBody).trim();
       if (!cleanedCss) return '';
       const token = `@@MINDBOX_STYLE_${preservedStyles.length}@@`;
@@ -168,8 +193,7 @@ export function cleanHtml(rawHtml: string): string {
   );
 
   // Extract body if a full document shell is present, keeping styles extracted above.
-  const bodyMatch = withoutRawStyles.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
-  const contentToClean = bodyMatch ? bodyMatch[1] : withoutRawStyles;
+  const contentToClean = extractBodyInnerHtml(withoutRawStyles);
 
   const cleanedHtml = sanitizeHtml(contentToClean, {
     allowedTags: ALLOWED_TAGS,

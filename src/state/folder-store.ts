@@ -16,6 +16,7 @@ interface FolderStoreState {
   currentFolderId: string | null;
   breadcrumb: Folder[];
   loading: boolean;
+  error: string | null;
 
   loadFolder: (id: string | null) => Promise<void>;
   createFolder: (name: string) => Promise<Folder>;
@@ -30,6 +31,10 @@ interface FolderStoreState {
   refresh: () => Promise<void>;
 }
 
+interface BatchCountCapableDB {
+  getBatchFolderChildCounts?: (ids: string[]) => Promise<Record<string, FolderCounts>>;
+}
+
 let loadSeq = 0;
 
 export const useFolderStore = create<FolderStoreState>((set, get) => ({
@@ -40,10 +45,11 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
   currentFolderId: null,
   breadcrumb: [],
   loading: false,
+  error: null,
 
   loadFolder: async (id: string | null) => {
     const seq = ++loadSeq;
-    set({ loading: true });
+    set({ loading: true, error: null });
     try {
       const db = getDB();
       const [folders, notes, files, breadcrumb] = await Promise.all([
@@ -54,11 +60,19 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
       ]);
       if (seq !== loadSeq) return;
 
-      const countEntries = await Promise.all(
-        folders.map(async (f) => [f.id, await db.getFolderChildCounts(f.id)] as const),
-      );
+      const batchDb = db as unknown as BatchCountCapableDB;
+      let folderCounts: Record<string, FolderCounts>;
+      if (typeof batchDb.getBatchFolderChildCounts === 'function') {
+        folderCounts = await batchDb.getBatchFolderChildCounts(
+          folders.map((f) => f.id),
+        );
+      } else {
+        const countEntries = await Promise.all(
+          folders.map(async (f) => [f.id, await db.getFolderChildCounts(f.id)] as const),
+        );
+        folderCounts = Object.fromEntries(countEntries);
+      }
       if (seq !== loadSeq) return;
-      const folderCounts = Object.fromEntries(countEntries);
 
       set({
         folders,
@@ -68,10 +82,14 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
         currentFolderId: id,
         breadcrumb,
         loading: false,
+        error: null,
       });
-    } catch {
+    } catch (err) {
       if (seq === loadSeq) {
-        set({ loading: false });
+        set({
+          loading: false,
+          error: err instanceof Error ? err.message : 'Unable to load folder.',
+        });
       }
     }
   },
@@ -94,20 +112,32 @@ export const useFolderStore = create<FolderStoreState>((set, get) => ({
     id: string,
     targetFolderId: string | null,
   ) => {
-    const db = getDB();
-    if (type === 'folder') {
-      if (id === targetFolderId) return;
-      if (targetFolderId) {
-        const subIds = await db.getSubfolderIds(id);
-        if (subIds.includes(targetFolderId)) return;
+    set({ error: null });
+    try {
+      const db = getDB();
+      if (type === 'folder') {
+        if (id === targetFolderId) {
+          throw new Error('Cannot move a folder into itself.');
+        }
+        if (targetFolderId) {
+          const subIds = await db.getSubfolderIds(id);
+          if (subIds.includes(targetFolderId)) {
+            throw new Error('Cannot move a folder into one of its subfolders.');
+          }
+        }
+        await db.moveFolder(id, targetFolderId);
+      } else if (type === 'note') {
+        await db.updateNote(id, { folderId: targetFolderId });
+      } else {
+        await db.updateFile(id, { folderId: targetFolderId });
       }
-      await db.moveFolder(id, targetFolderId);
-    } else if (type === 'note') {
-      await db.updateNote(id, { folderId: targetFolderId });
-    } else {
-      await db.updateFile(id, { folderId: targetFolderId });
+      await get().refresh();
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : 'Unable to move item.',
+      });
+      throw err;
     }
-    await get().refresh();
   },
 
   deleteFolder: async (id: string) => {

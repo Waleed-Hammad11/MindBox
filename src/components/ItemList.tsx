@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { FlatList, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import {
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { Folder, FolderFile, Note } from '../data/types';
 import type { FolderCounts } from '../state/folder-store';
@@ -62,6 +70,7 @@ export function ItemList({
   onEmptySecondaryAction,
 }: ItemListProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [filter, setFilter] = useState<FilterTab>('all');
 
   if (folders.length === 0 && notes.length === 0 && files.length === 0) {
@@ -77,7 +86,7 @@ export function ItemList({
     );
   }
 
-  const showFilterChips = files.length > 0 || notes.length > 0;
+  const showFilterChips = notes.length > 0 || files.length > 0;
   const visibleFolders = filter === 'all' ? folders : [];
   const visibleNotes = filter === 'all' || filter === 'notes' ? notes : [];
   const visibleFiles = filter === 'all' || filter === 'files' ? files : [];
@@ -117,43 +126,56 @@ export function ItemList({
   const listHeader = (
     <View>
       {headerElement}
-      {showFilterChips && files.length > 0 ? (
-        <View style={styles.filterRow}>
-          {(
-            [
-              { id: 'all', label: `All (${folders.length + notes.length + files.length})` },
-              { id: 'notes', label: `Notes (${notes.length})` },
-              { id: 'files', label: `Files (${files.length})` },
-            ] as const
-          ).map((tab) => {
-            const active = filter === tab.id;
-            return (
-              <TouchableOpacity
-                key={tab.id}
-                onPress={() => setFilter(tab.id)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? theme.accent : theme.panel3,
-                    borderColor: active ? theme.accent : theme.border,
-                  },
-                ]}
-                activeOpacity={0.75}
-              >
-                <Text
+      {showFilterChips ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.filterScrollContent,
+            {
+              paddingLeft: 16 + insets.left,
+              paddingRight: 16 + insets.right,
+            },
+          ]}
+        >
+          <View accessibilityRole="tablist" style={styles.filterRow}>
+            {(
+              [
+                { id: 'all', label: `All (${folders.length + notes.length + files.length})` },
+                { id: 'notes', label: `Notes (${notes.length})` },
+                { id: 'files', label: `Files (${files.length})` },
+              ] as const
+            ).map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  onPress={() => setFilter(tab.id)}
+                  accessibilityRole="tab"
+                  accessibilityLabel={tab.label}
+                  accessibilityState={{ selected: active }}
                   style={[
-                    styles.filterChipText,
-                    { color: active ? theme.onAccent : theme.text },
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? theme.accent : theme.panel3,
+                      borderColor: active ? theme.accent : theme.border,
+                    },
                   ]}
+                  activeOpacity={0.75}
                 >
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      { color: active ? theme.onAccent : theme.text },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
       ) : null}
     </View>
   );
@@ -166,8 +188,19 @@ export function ItemList({
       renderItem={({ item }) => {
         if (item.type === 'section') {
           return (
-            <View style={styles.sectionHeader}>
-              <Text style={[styles.sectionText, { color: theme.muted }]}>
+            <View
+              style={[
+                styles.sectionHeader,
+                {
+                  paddingLeft: 16 + insets.left,
+                  paddingRight: 16 + insets.right,
+                },
+              ]}
+            >
+              <Text
+                style={[styles.sectionText, { color: theme.muted }]}
+                accessibilityRole="header"
+              >
                 {item.title}
               </Text>
             </View>
@@ -200,7 +233,26 @@ export function ItemList({
           />
         );
       }}
-      contentContainerStyle={styles.list}
+      ListEmptyComponent={
+        filter !== 'all' ? (
+          <View
+            style={[
+              styles.filteredEmpty,
+              {
+                paddingLeft: 16 + insets.left,
+                paddingRight: 16 + insets.right,
+              },
+            ]}
+          >
+            <Text style={[styles.filteredEmptyText, { color: theme.muted }]}>
+              {filter === 'notes'
+                ? 'No notes in this folder'
+                : 'No files in this folder'}
+            </Text>
+          </View>
+        ) : undefined
+      }
+      contentContainerStyle={[styles.list, { paddingBottom: 96 + insets.bottom }]}
       refreshing={refreshing}
       onRefresh={onRefresh}
     />
@@ -209,15 +261,15 @@ export function ItemList({
 
 const styles = StyleSheet.create({
   list: {
-    paddingBottom: 96,
     flexGrow: 1,
+  },
+  filterScrollContent: {
+    paddingTop: 12,
+    paddingBottom: 2,
   },
   filterRow: {
     flexDirection: 'row',
     gap: 8,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 2,
   },
   filterChip: {
     minHeight: 40,
@@ -232,7 +284,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sectionHeader: {
-    paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 6,
   },
@@ -240,5 +291,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.8,
+  },
+  filteredEmpty: {
+    paddingVertical: 32,
+    alignItems: 'center',
+  },
+  filteredEmptyText: {
+    fontSize: 14,
   },
 });

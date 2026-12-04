@@ -13,9 +13,11 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { FolderFile } from '../data/types';
-import { createWebBlobUrl, openFileWithExternalApp } from '../data/file-storage';
+import { useWebBlobUrl } from '../hooks/useWebBlobUrl';
+import { OfficeFallbackView } from './OfficeFallbackView';
 
 interface NativePdfRenderer {
   getPageCount: (uri: string) => Promise<number>;
@@ -47,12 +49,12 @@ function PdfPageItem({
   dimmed: boolean;
 }) {
   const theme = useTheme();
-  const [rendered, setRendered] = useState<{
-    uri: string;
-    width: number;
-    height: number;
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const requestKey = `${fileUri}:${pageIndex}:${renderPixelWidth}`;
+  const [pageState, setPageState] = useState<{
+    key: string;
+    rendered: { uri: string; width: number; height: number } | null;
+    error: string | null;
+  }>({ key: '', rendered: null, error: null });
 
   useEffect(() => {
     if (!nativePdf) return;
@@ -60,17 +62,25 @@ function PdfPageItem({
     void nativePdf
       .renderPage(fileUri, pageIndex, renderPixelWidth)
       .then((res) => {
-        if (active) setRendered(res);
+        if (active) setPageState({ key: requestKey, rendered: res, error: null });
       })
       .catch((err) => {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to render page');
+          setPageState({
+            key: requestKey,
+            rendered: null,
+            error: err instanceof Error ? err.message : 'Unable to render page',
+          });
         }
       });
     return () => {
       active = false;
     };
-  }, [fileUri, pageIndex, renderPixelWidth]);
+  }, [fileUri, pageIndex, renderPixelWidth, requestKey]);
+
+  const isCurrent = pageState.key === requestKey;
+  const rendered = isCurrent ? pageState.rendered : null;
+  const error = isCurrent ? pageState.error : null;
 
   const aspect =
     rendered && rendered.width > 0 ? rendered.height / rendered.width : 1.414;
@@ -106,51 +116,43 @@ function PdfPageItem({
   );
 }
 
-export function PdfViewer({ file }: PdfViewerProps) {
+function PdfViewerInner({ file }: PdfViewerProps) {
   const theme = useTheme();
-  const { width: screenWidth } = useWindowDimensions();
-  const [webUrl, setWebUrl] = useState<string | null>(null);
-  const [pageCount, setPageCount] = useState<number | null>(null);
-  const [nativeError, setNativeError] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isLandscape = screenWidth > screenHeight;
+  const isWeb = Platform.OS === 'web';
+
+  const {
+    url: webUrl,
+    loading: webLoading,
+    error: webError,
+  } = useWebBlobUrl(isWeb ? file.localUri : '', file.mimeType);
+
+  const [nativeState, setNativeState] = useState<{
+    uri: string;
+    pageCount: number | null;
+    error: string | null;
+  }>({ uri: '', pageCount: null, error: null });
   const [zoom, setZoom] = useState(1);
   const [dimmed, setDimmed] = useState(false);
 
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    let revokedUrl: string | null = null;
-    let active = true;
-
-    void createWebBlobUrl(file).then((url) => {
-      if (!active) {
-        if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
-        return;
-      }
-      revokedUrl = url;
-      setWebUrl(url);
-    });
-
-    return () => {
-      active = false;
-      if (revokedUrl && revokedUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(revokedUrl);
-      }
-    };
-  }, [file]);
-
-  useEffect(() => {
     if (Platform.OS !== 'android' || !nativePdf) return;
     let active = true;
-    setNativeError(null);
+    const targetUri = file.localUri;
     void nativePdf
-      .getPageCount(file.localUri)
+      .getPageCount(targetUri)
       .then((count) => {
-        if (active) setPageCount(count);
+        if (active) setNativeState({ uri: targetUri, pageCount: count, error: null });
       })
       .catch((err) => {
         if (active) {
-          setNativeError(
-            err instanceof Error ? err.message : 'Unable to open PDF.',
-          );
+          setNativeState({
+            uri: targetUri,
+            pageCount: null,
+            error: err instanceof Error ? err.message : 'Unable to open PDF.',
+          });
         }
       });
     return () => {
@@ -158,12 +160,23 @@ export function PdfViewer({ file }: PdfViewerProps) {
     };
   }, [file.localUri]);
 
-  if (Platform.OS === 'web') {
-    if (!webUrl) {
+  if (isWeb) {
+    if (webLoading) {
       return (
-        <View style={styles.center}>
+        <View style={[styles.center, { backgroundColor: theme.background }]}>
           <ActivityIndicator size="large" color={theme.h2} />
         </View>
+      );
+    }
+    if (webError || !webUrl) {
+      return (
+        <OfficeFallbackView
+          file={file}
+          icon="file-text"
+          iconColor="#e5636f"
+          message={webError ?? 'Unable to load PDF preview.'}
+          buttonLabel="Open with PDF App"
+        />
       );
     }
     return (
@@ -182,27 +195,22 @@ export function PdfViewer({ file }: PdfViewerProps) {
     );
   }
 
+  const isCurrentNative = nativeState.uri === file.localUri;
+  const pageCount = isCurrentNative ? nativeState.pageCount : null;
+  const nativeError = isCurrentNative ? nativeState.error : null;
+
   if (!nativePdf || nativeError) {
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
-        <Feather name="file-text" size={44} color="#e5636f" />
-        <Text style={[styles.fallbackTitle, { color: theme.text }]}>
-          {file.name}.pdf
-        </Text>
-        <Text style={[styles.fallbackSub, { color: theme.muted }]}>
-          {nativeError
-            ? nativeError
-            : 'In-app PDF rendering requires the native Android APK build.'}
-        </Text>
-        <TouchableOpacity
-          style={[styles.primaryBtn, { backgroundColor: theme.h2 }]}
-          onPress={() => void openFileWithExternalApp(file)}
-          activeOpacity={0.8}
-        >
-          <Feather name="external-link" size={16} color="#fff" />
-          <Text style={styles.primaryBtnText}>Open with PDF App</Text>
-        </TouchableOpacity>
-      </View>
+      <OfficeFallbackView
+        file={file}
+        icon="file-text"
+        iconColor="#e5636f"
+        message={
+          nativeError ??
+          'In-app PDF rendering requires the native Android APK build.'
+        }
+        buttonLabel="Open with PDF App"
+      />
     );
   }
 
@@ -217,9 +225,15 @@ export function PdfViewer({ file }: PdfViewerProps) {
     );
   }
 
-  const baseWidth = Math.max(280, Math.min(screenWidth - 24, 900));
+  const availableWidth = Math.max(240, screenWidth - insets.left - insets.right - 24);
+  const baseWidth = Math.min(availableWidth, 900);
   const displayWidth = Math.round(baseWidth * zoom);
-  const renderPixelWidth = Math.min(1800, Math.max(1080, displayWidth * 2));
+  // Quantize to 240px buckets so minor layout/zoom changes reuse cached page PNGs
+  const renderPixelWidth = Math.min(
+    1800,
+    Math.max(960, Math.round((displayWidth * 2) / 240) * 240),
+  );
+  const isOverflowing = displayWidth > availableWidth;
   const pages = Array.from({ length: pageCount }, (_, i) => i);
 
   return (
@@ -227,7 +241,13 @@ export function PdfViewer({ file }: PdfViewerProps) {
       <View
         style={[
           styles.toolbar,
-          { backgroundColor: theme.panel, borderBottomColor: theme.border },
+          isLandscape && styles.toolbarCompact,
+          {
+            backgroundColor: theme.panel,
+            borderBottomColor: theme.border,
+            paddingLeft: Math.max(14, insets.left + 8),
+            paddingRight: Math.max(14, insets.right + 8),
+          },
         ]}
       >
         <Text style={[styles.pageSummary, { color: theme.muted }]}>
@@ -237,6 +257,8 @@ export function PdfViewer({ file }: PdfViewerProps) {
           <TouchableOpacity
             style={[styles.toolBtn, { backgroundColor: theme.panel3 }]}
             onPress={() => setZoom((z) => Math.max(0.8, +(z - 0.25).toFixed(2)))}
+            accessibilityRole="button"
+            accessibilityLabel="Zoom out"
           >
             <Feather name="zoom-out" size={16} color={theme.text} />
           </TouchableOpacity>
@@ -246,6 +268,8 @@ export function PdfViewer({ file }: PdfViewerProps) {
           <TouchableOpacity
             style={[styles.toolBtn, { backgroundColor: theme.panel3 }]}
             onPress={() => setZoom((z) => Math.min(2.25, +(z + 0.25).toFixed(2)))}
+            accessibilityRole="button"
+            accessibilityLabel="Zoom in"
           >
             <Feather name="zoom-in" size={16} color={theme.text} />
           </TouchableOpacity>
@@ -253,25 +277,46 @@ export function PdfViewer({ file }: PdfViewerProps) {
             style={[
               styles.toolBtn,
               {
-                backgroundColor: dimmed ? theme.h2 : theme.panel3,
+                backgroundColor: dimmed ? theme.accent : theme.panel3,
                 paddingHorizontal: 10,
               },
             ]}
             onPress={() => setDimmed((d) => !d)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: dimmed }}
+            accessibilityLabel="Toggle night dim mode"
           >
-            <Feather name="moon" size={15} color={dimmed ? '#fff' : theme.text} />
+            <Feather
+              name="moon"
+              size={16}
+              color={dimmed ? theme.onAccent : theme.text}
+            />
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView horizontal contentContainerStyle={styles.hScrollContent}>
+      <ScrollView
+        horizontal
+        scrollEnabled={isOverflowing}
+        showsHorizontalScrollIndicator={isOverflowing}
+        contentContainerStyle={[
+          styles.hScrollContent,
+          !isOverflowing && styles.hScrollCentered,
+        ]}
+      >
         <FlatList
           data={pages}
           keyExtractor={(p) => String(p)}
           initialNumToRender={3}
           maxToRenderPerBatch={3}
           windowSize={5}
-          contentContainerStyle={styles.pagesList}
+          contentContainerStyle={[
+            styles.pagesList,
+            {
+              paddingLeft: Math.max(12, insets.left + 8),
+              paddingRight: Math.max(12, insets.right + 8),
+            },
+          ]}
           renderItem={({ item: pageIndex }) => (
             <PdfPageItem
               fileUri={file.localUri}
@@ -287,6 +332,10 @@ export function PdfViewer({ file }: PdfViewerProps) {
   );
 }
 
+export function PdfViewer({ file }: PdfViewerProps) {
+  return <PdfViewerInner key={file.id} file={file} />;
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
   center: {
@@ -300,9 +349,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  toolbarCompact: {
+    paddingVertical: 6,
   },
   pageSummary: {
     fontSize: 13,
@@ -314,8 +368,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   toolBtn: {
-    minWidth: 34,
-    height: 34,
+    minWidth: 44,
+    minHeight: 44,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
@@ -329,11 +383,12 @@ const styles = StyleSheet.create({
   },
   hScrollContent: {
     flexGrow: 1,
+  },
+  hScrollCentered: {
     justifyContent: 'center',
   },
   pagesList: {
     paddingVertical: 14,
-    paddingHorizontal: 12,
     gap: 14,
     alignItems: 'center',
   },
@@ -372,29 +427,5 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 14,
-  },
-  fallbackTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  fallbackSub: {
-    fontSize: 13.5,
-    textAlign: 'center',
-    maxWidth: 300,
-  },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginTop: 6,
-  },
-  primaryBtnText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '700',
   },
 });

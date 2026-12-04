@@ -1,12 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, View, StyleSheet } from 'react-native';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { useFolderStore, getDB } from '../state';
 import { Folder, FolderFile, Note } from '../data/types';
+import { getFolderDeleteSummary } from '../data/folder-summary';
 import { pickAndImportFiles } from '../data/file-import';
-import { openFileWithExternalApp, shareStoredFile } from '../data/file-storage';
+import { openFileWithExternalApp } from '../data/file-storage';
 import { loadSampleData } from '../data/sample-data';
+import { useToast } from '../hooks/useToast';
 import { ItemList } from './ItemList';
 import { FAB } from './FAB';
 import { Breadcrumb } from './Breadcrumb';
@@ -14,7 +18,8 @@ import { InputDialog } from './InputDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { MovePicker } from './MovePicker';
-import { Toast, type ToastTone } from './Toast';
+import { ShareSheet, type ShareSheetPayload } from './ShareSheet';
+import { Toast } from './Toast';
 
 const EMPTY_EXCLUDE_IDS: string[] = [];
 
@@ -45,6 +50,7 @@ export function FolderBrowser({
   onBreadcrumbLoaded,
 }: FolderBrowserProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const {
     folders,
@@ -53,6 +59,7 @@ export function FolderBrowser({
     folderCounts,
     breadcrumb,
     loading,
+    error,
     loadFolder,
     createFolder,
     createNote,
@@ -66,42 +73,10 @@ export function FolderBrowser({
   } = useFolderStore();
 
   const [dialog, setDialog] = useState<DialogState>({ type: 'none' });
+  const [sharePayload, setSharePayload] = useState<ShareSheetPayload | null>(null);
   const [importing, setImporting] = useState(false);
   const importingRef = useRef(false);
-  const [toast, setToast] = useState<{
-    message: string;
-    tone?: ToastTone;
-    actionLabel?: string;
-    onAction?: () => void;
-  } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
-  const showToast = useCallback(
-    (
-      message: string,
-      options?: {
-        tone?: ToastTone;
-        actionLabel?: string;
-        onAction?: () => void;
-      },
-    ) => {
-      setToast({
-        message,
-        tone: options?.tone ?? 'success',
-        actionLabel: options?.actionLabel,
-        onAction: options?.onAction,
-      });
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setToast(null), 4000);
-    },
-    [],
-  );
+  const { toast, showToast, dismissToast } = useToast(4000);
 
   const showErrorToast = useCallback(
     (err: unknown, fallback: string) => {
@@ -129,49 +104,10 @@ export function FolderBrowser({
 
   const openDeleteFolderDialog = async (folder: Folder) => {
     try {
-      const db = getDB();
-      const subIds = await db.getSubfolderIds(folder.id);
-      const allFolderIds = [folder.id, ...subIds];
-
-      const [notesArrays, filesArrays] = await Promise.all([
-        Promise.all(allFolderIds.map((fid) => db.getNoteSummaries(fid))),
-        Promise.all(allFolderIds.map((fid) => db.getFiles(fid))),
-      ]);
-      const allNotes = notesArrays.flat();
-      const allFiles = filesArrays.flat();
-      const highlightsArrays = await Promise.all(
-        allNotes.map((n) => db.getHighlights(n.id)),
-      );
-
-      const totalSubfolders = subIds.length;
-      const totalNotes = allNotes.length;
-      const totalFiles = allFiles.length;
-      const totalHighlights = highlightsArrays.reduce(
-        (sum, list) => sum + list.length,
-        0,
-      );
-
-      const parts: string[] = [];
-      if (totalSubfolders > 0) {
-        parts.push(`${totalSubfolders} subfolder${totalSubfolders === 1 ? '' : 's'}`);
-      }
-      if (totalNotes > 0) {
-        parts.push(`${totalNotes} note${totalNotes === 1 ? '' : 's'}`);
-      }
-      if (totalFiles > 0) {
-        parts.push(`${totalFiles} file${totalFiles === 1 ? '' : 's'}`);
-      }
-      if (totalHighlights > 0) {
-        parts.push(`${totalHighlights} highlight${totalHighlights === 1 ? '' : 's'}`);
-      }
-
-      const message =
-        parts.length > 0
-          ? `This permanently deletes ${parts.join(', ')}. This cannot be undone.`
-          : 'This folder is empty. This cannot be undone.';
-
+      const message = await getFolderDeleteSummary(getDB(), folder);
       setDialog({ type: 'deleteFolder', folder, message });
     } catch (err) {
+      close();
       showErrorToast(err, 'Unable to inspect folder contents.');
     }
   };
@@ -208,12 +144,12 @@ export function FolderBrowser({
           tone: 'success',
           actionLabel: 'Open',
           onAction: () => {
-            setToast(null);
+            dismissToast();
             router.push(targetRoute);
           },
         });
       } else {
-        showToast(`Imported ${result.items.length} study files`);
+        showToast(`Imported ${result.items.length} files`);
       }
 
       if (result.errors.length > 0) {
@@ -253,6 +189,23 @@ export function FolderBrowser({
 
   const menuTitle =
     dialog.type === 'menu' ? getItemTitle(dialog.item, dialog.kind) : '';
+
+  const openNoteShareSheet = async (noteItem: Note) => {
+    try {
+      const db = getDB();
+      const [fullNote, noteHighlights] = await Promise.all([
+        db.getNote(noteItem.id),
+        db.getHighlights(noteItem.id),
+      ]);
+      setSharePayload({
+        kind: 'note',
+        note: fullNote ?? noteItem,
+        highlights: noteHighlights,
+      });
+    } catch (err) {
+      showErrorToast(err, 'Unable to load note for sharing.');
+    }
+  };
 
   const buildMenuItems = (): ActionMenuItem[] => {
     if (dialog.type !== 'menu') return [];
@@ -313,13 +266,41 @@ export function FolderBrowser({
           },
         },
         {
-          label: 'Share',
+          label: 'Share...',
           icon: 'share-2',
           onPress: () => {
             close();
-            void shareStoredFile(fileItem).catch((err) => {
-              showErrorToast(err, 'Unable to share file.');
-            });
+            setSharePayload({ kind: 'file', file: fileItem });
+          },
+        },
+        ...baseItems,
+      ];
+    }
+
+    if (kind === 'note') {
+      const noteItem = item as Note;
+      return [
+        {
+          label: 'Share...',
+          icon: 'share-2',
+          onPress: () => {
+            close();
+            void openNoteShareSheet(noteItem);
+          },
+        },
+        ...baseItems,
+      ];
+    }
+
+    if (kind === 'folder') {
+      const folderItem = item as Folder;
+      return [
+        {
+          label: 'Share folder (.zip)',
+          icon: 'share-2',
+          onPress: () => {
+            close();
+            setSharePayload({ kind: 'folder', folder: folderItem });
           },
         },
         ...baseItems,
@@ -333,6 +314,34 @@ export function FolderBrowser({
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       {showBreadcrumb ? (
         <Breadcrumb path={breadcrumb} onNavigate={handleBreadcrumbNav} />
+      ) : null}
+
+      {error ? (
+        <View
+          accessibilityRole="alert"
+          style={[
+            styles.errorBanner,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.danger,
+              marginLeft: 16 + insets.left,
+              marginRight: 16 + insets.right,
+            },
+          ]}
+        >
+          <Feather name="alert-circle" size={16} color={theme.danger} />
+          <Text style={[styles.errorText, { color: theme.text }]} numberOfLines={2}>
+            {error}
+          </Text>
+          <TouchableOpacity
+            onPress={() => void loadFolder(folderId)}
+            style={[styles.retryBtn, { backgroundColor: theme.panel2 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading folder"
+          >
+            <Text style={[styles.retryText, { color: theme.accent }]}>Retry</Text>
+          </TouchableOpacity>
+        </View>
       ) : null}
 
       <ItemList
@@ -363,15 +372,15 @@ export function FolderBrowser({
         }
         emptySubtitle={
           folderId === null
-            ? 'Create a note, folder, or import PDFs, images & study files.'
-            : 'Add a subfolder, note, or import study files using the + button.'
+            ? 'Create a note, folder, or import PDFs, images & files.'
+            : 'Add a subfolder, note, or import files using the + button.'
         }
         emptyPrimaryLabel="New note"
         onEmptyPrimaryAction={() =>
           setDialog({ type: 'newNote', format: 'markdown' })
         }
         emptySecondaryLabel={
-          folderId === null ? 'Load sample notes' : 'Import study files'
+          folderId === null ? 'Load sample notes' : 'Import Files'
         }
         onEmptySecondaryAction={
           folderId === null
@@ -397,6 +406,7 @@ export function FolderBrowser({
             await createFolder(name);
             close();
           } catch (err) {
+            close();
             showErrorToast(err, 'Unable to create folder.');
           }
         }}
@@ -420,6 +430,7 @@ export function FolderBrowser({
               router.push(`/note/${created.id}/edit`);
             }
           } catch (err) {
+            close();
             showErrorToast(err, 'Unable to create note.');
           }
         }}
@@ -446,6 +457,7 @@ export function FolderBrowser({
             }
             close();
           } catch (err) {
+            close();
             showErrorToast(err, 'Unable to rename item.');
           }
         }}
@@ -526,10 +538,18 @@ export function FolderBrowser({
             }
             close();
           } catch (err) {
+            close();
             showErrorToast(err, 'Unable to move item.');
           }
         }}
         onCancel={close}
+      />
+
+      <ShareSheet
+        visible={sharePayload !== null}
+        payload={sharePayload}
+        onClose={() => setSharePayload(null)}
+        onFeedback={(msg, tone) => showToast(msg, { tone: tone ?? 'success' })}
       />
 
       <Toast
@@ -546,5 +566,32 @@ export function FolderBrowser({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 18,
+  },
+  retryBtn: {
+    minWidth: 56,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  retryText: {
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });

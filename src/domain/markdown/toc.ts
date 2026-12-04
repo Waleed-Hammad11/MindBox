@@ -203,9 +203,9 @@ function findUnclosedRawBlockCloseRe(lineWithoutSingleBlocks: string): RegExp | 
 
 function findMarkdownHeadingPositions(
   content: string,
-): Array<{ lineIdx: number; level: number }> {
+): { lineIdx: number; level: number }[] {
   const lines = content.split('\n');
-  const headingPositions: Array<{ lineIdx: number; level: number }> = [];
+  const headingPositions: { lineIdx: number; level: number }[] = [];
   let fenceChar: '`' | '~' | null = null;
   let fenceLen = 0;
   let rawCloseRe: RegExp | null = null;

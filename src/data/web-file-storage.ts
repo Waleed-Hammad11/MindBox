@@ -9,6 +9,12 @@ function openBlobDb(): Promise<IDBDatabase | null> {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(db);
+    };
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -17,10 +23,15 @@ function openBlobDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_NAME);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => db.close();
+        finish(db);
+      };
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -35,29 +46,52 @@ export function extractWebIdbKey(uri: string): string {
 
 export async function saveWebFileBlob(key: string, blob: Blob): Promise<string> {
   const uri = `${WEB_IDB_PREFIX}${key}`;
-  const db = await openBlobDb();
-  if (!db) {
+  if (typeof indexedDB === 'undefined') {
     memoryFallback.set(key, blob);
     return uri;
   }
 
-  return new Promise((resolve) => {
+  const db = await openBlobDb();
+  if (!db) {
+    throw new Error('Unable to open browser file storage.');
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const closeDb = () => {
+      try {
+        db.close();
+      } catch {
+        // Ignore close failure
+      }
+    };
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      closeDb();
+      resolve(uri);
+    };
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      closeDb();
+      reject(
+        err instanceof Error
+          ? err
+          : new Error('Unable to save file to browser storage.'),
+      );
+    };
+
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(blob, key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(uri);
-      };
-      tx.onerror = () => {
-        db.close();
-        memoryFallback.set(key, blob);
-        resolve(uri);
-      };
-    } catch {
-      db.close();
-      memoryFallback.set(key, blob);
-      resolve(uri);
+      const req = tx.objectStore(STORE_NAME).put(blob, key);
+      tx.oncomplete = succeed;
+      tx.onerror = () => fail(tx.error);
+      tx.onabort = () =>
+        fail(tx.error ?? new Error('Browser file storage transaction was aborted.'));
+      req.onerror = () => fail(req.error);
+    } catch (err) {
+      fail(err);
     }
   });
 }
@@ -70,21 +104,29 @@ export async function getWebFileBlob(uriOrKey: string): Promise<Blob | null> {
   }
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (blob: Blob | null) => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // Ignore close failure
+      }
+      resolve(blob);
+    };
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(key);
       req.onsuccess = () => {
-        db.close();
         const result = req.result as Blob | undefined;
-        resolve(result ?? memoryFallback.get(key) ?? null);
+        finish(result ?? memoryFallback.get(key) ?? null);
       };
-      req.onerror = () => {
-        db.close();
-        resolve(memoryFallback.get(key) ?? null);
-      };
+      req.onerror = () => finish(memoryFallback.get(key) ?? null);
+      tx.onerror = () => finish(memoryFallback.get(key) ?? null);
+      tx.onabort = () => finish(memoryFallback.get(key) ?? null);
     } catch {
-      db.close();
-      resolve(memoryFallback.get(key) ?? null);
+      finish(memoryFallback.get(key) ?? null);
     }
   });
 }
@@ -96,20 +138,26 @@ export async function deleteWebFileBlob(uriOrKey: string): Promise<void> {
   if (!db) return;
 
   await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // Ignore close failure
+      }
+      resolve();
+    };
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      const req = tx.objectStore(STORE_NAME).delete(key);
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
+      req.onerror = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }

@@ -244,7 +244,8 @@ export function applyToolbarAction(
 }
 
 /**
- * Toggles the N-th Markdown task list checkbox (`- [ ]`, `* [ ]`, `1. [ ]`) in `content`,
+ * Toggles the N-th Markdown task list checkbox (`- [ ]`, `* [ ]`, `1. [ ]`, `1) [ ]`,
+ * including inside blockquotes `> - [ ]`) in `content`,
  * skipping fenced code blocks (``` or ~~~). Returns updated Markdown content.
  */
 export function toggleMarkdownTask(
@@ -261,7 +262,7 @@ export function toggleMarkdownTask(
   let updated = false;
 
   const nextLines = lines.map((line) => {
-    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
+    const fenceMatch = line.match(/^(?:\s*>\s*)*\s*(```+|~~~+)/);
     if (fenceMatch) {
       const marker = fenceMatch[1][0];
       if (!inFence) {
@@ -276,7 +277,9 @@ export function toggleMarkdownTask(
 
     if (inFence || updated) return line;
 
-    const taskMatch = line.match(/^(\s*(?:[-*+]|\d+\.)\s+)\[([ xX])\](\s|$)/);
+    const taskMatch = line.match(
+      /^((?:\s*>\s*)*\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\](\s|$)/,
+    );
     if (!taskMatch) return line;
 
     if (currentTask === taskIndex) {

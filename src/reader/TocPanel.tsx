@@ -3,6 +3,7 @@ import {
   Animated,
   Easing,
   FlatList,
+  I18nManager,
   Modal,
   View,
   Text,
@@ -120,22 +121,29 @@ export function TocPanel({
 }: TocPanelProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
   const [rendered, setRendered] = useState(visible);
+  if (visible && !rendered) {
+    setRendered(true);
+  }
   const [maxDepth, setMaxDepth] = useState<1 | 2 | 3>(3);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [localFeedback, setLocalFeedback] = useState<string | null>(null);
 
-  const slideAnim = useRef(new Animated.Value(0)).current;
+  const [slideAnim] = useState(() => new Animated.Value(0));
   const flatListRef = useRef<FlatList<FlatTocRow> | null>(null);
   const renderedRef = useRef(visible);
   const didScrollOnOpenRef = useRef(false);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isRtl = I18nManager.isRTL;
 
-  const drawerWidth = Math.max(250, Math.min(360, Math.round(screenWidth * 0.84)));
+  const isLandscape = screenWidth > screenHeight;
+  const drawerWidth = isLandscape
+    ? Math.max(280, Math.min(400, Math.round(screenWidth * 0.48)))
+    : Math.max(250, Math.min(360, Math.round(screenWidth * 0.84)));
 
   useEffect(() => {
     return () => {
@@ -148,7 +156,6 @@ export function TocPanel({
     if (visible) {
       didScrollOnOpenRef.current = false;
       renderedRef.current = true;
-      setRendered(true);
       slideAnim.setValue(0);
       Animated.timing(slideAnim, {
         toValue: 1,
@@ -156,20 +163,26 @@ export function TocPanel({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
-    } else if (renderedRef.current) {
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 190,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished) {
-          renderedRef.current = false;
-          setRendered(false);
-          setLocalFeedback(null);
-          setCopiedId(null);
-        }
-      });
+    } else {
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+      if (renderedRef.current) {
+        Animated.timing(slideAnim, {
+          toValue: 0,
+          duration: 190,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }).start(({ finished }) => {
+          if (finished) {
+            renderedRef.current = false;
+            setRendered(false);
+            setLocalFeedback(null);
+            setCopiedId(null);
+          }
+        });
+      }
     }
   }, [visible, slideAnim]);
 
@@ -200,17 +213,24 @@ export function TocPanel({
     didScrollOnOpenRef.current = true;
     if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
       flatListRef.current?.scrollToIndex({
         index: activeIndex,
         viewPosition: activeIndex === 0 ? 0 : 0.3,
         animated: false,
       });
     }, 60);
+    return () => {
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
   }, [visible, rendered, effectiveActiveId, flatRows]);
 
   const translateX = slideAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-drawerWidth, 0],
+    outputRange: [isRtl ? drawerWidth : -drawerWidth, 0],
   });
 
   const getLevelColor = (level: 1 | 2 | 3) => {
@@ -268,6 +288,8 @@ export function TocPanel({
               borderColor: theme.border,
               paddingTop: Math.max(14, insets.top),
               paddingBottom: Math.max(14, insets.bottom),
+              paddingLeft: isRtl ? 0 : insets.left,
+              paddingRight: isRtl ? insets.right : 0,
               transform: [{ translateX }],
             },
           ]}
@@ -388,7 +410,7 @@ export function TocPanel({
             <FlatList
               ref={flatListRef}
               data={flatRows}
-              keyExtractor={(item) => item.heading.id}
+              keyExtractor={(item, idx) => `${item.heading.id}::${idx}`}
               contentContainerStyle={styles.list}
               initialNumToRender={20}
               maxToRenderPerBatch={20}
@@ -396,7 +418,9 @@ export function TocPanel({
               onScrollToIndexFailed={(info) => {
                 const offset = info.averageItemLength * info.index;
                 flatListRef.current?.scrollToOffset({ offset, animated: false });
+                if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
                 scrollTimerRef.current = setTimeout(() => {
+                  scrollTimerRef.current = null;
                   if (info.index < flatRows.length) {
                     flatListRef.current?.scrollToIndex({
                       index: info.index,
@@ -435,7 +459,13 @@ export function TocPanel({
                         }
                       >
                         <Feather
-                          name={isCollapsed ? 'chevron-right' : 'chevron-down'}
+                          name={
+                            isCollapsed
+                              ? isRtl
+                                ? 'chevron-left'
+                                : 'chevron-right'
+                              : 'chevron-down'
+                          }
                           size={16}
                           color={theme.muted}
                         />
@@ -568,8 +598,10 @@ const styles = StyleSheet.create({
   },
   controlsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,

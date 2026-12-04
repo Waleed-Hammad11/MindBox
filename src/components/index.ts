@@ -1,4 +1,5 @@
 export { FolderCard } from './FolderCard';
+export { ErrorBoundary } from './ErrorBoundary';
 export { NoteCard } from './NoteCard';
 export { FileCard, getFileVisualMeta } from './FileCard';
 export { ItemList } from './ItemList';
@@ -18,3 +19,8 @@ export { Toast, type ToastTone } from './Toast';
 export { AnimatedPressable } from './AnimatedPressable';
 export { ScreenTransition } from './ScreenTransition';
 export { NoteNotFound } from './NoteNotFound';
+export {
+  ShareSheet,
+  type ShareSheetPayload,
+  type NoteShareFormat,
+} from './ShareSheet';

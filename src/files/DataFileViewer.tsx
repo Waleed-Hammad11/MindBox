@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme';
 import type { FolderFile } from '../data/types';
 import { readStoredFileText } from '../data/file-storage';
 import { renderNoteToHTML } from '../reader/template';
 import { renderCsvToHtml } from './csv-parser';
+import { WebContentFrame } from './WebContentFrame';
 
 interface DataFileViewerProps {
   file: FolderFile;
@@ -13,24 +13,35 @@ interface DataFileViewerProps {
 
 export function DataFileViewer({ file }: DataFileViewerProps) {
   const theme = useTheme();
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<{
+    uri: string;
+    text: string | null;
+    error: string | null;
+  }>({ uri: '', text: null, error: null });
 
   useEffect(() => {
     let active = true;
-    void readStoredFileText(file.localUri)
+    const targetUri = file.localUri;
+    void readStoredFileText(targetUri)
       .then((content) => {
-        if (active) setText(content);
+        if (active) setLoadState({ uri: targetUri, text: content, error: null });
       })
       .catch((err) => {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to read file');
+          setLoadState({
+            uri: targetUri,
+            text: null,
+            error: err instanceof Error ? err.message : 'Unable to read file',
+          });
         }
       });
     return () => {
       active = false;
     };
   }, [file.localUri]);
+
+  const text = loadState.uri === file.localUri ? loadState.text : null;
+  const error = loadState.uri === file.localUri ? loadState.error : null;
 
   const html = useMemo(() => {
     if (text === null) return '';
@@ -53,7 +64,7 @@ export function DataFileViewer({ file }: DataFileViewerProps) {
 
   if (error) {
     return (
-      <View style={styles.center}>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
         <Text style={[styles.errText, { color: theme.danger }]}>{error}</Text>
       </View>
     );
@@ -61,40 +72,13 @@ export function DataFileViewer({ file }: DataFileViewerProps) {
 
   if (!html) {
     return (
-      <View style={styles.center}>
+      <View style={[styles.center, { backgroundColor: theme.background }]}>
         <ActivityIndicator size="large" color={theme.h2} />
       </View>
     );
   }
 
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[styles.container, { backgroundColor: theme.background }]}>
-        {React.createElement('iframe', {
-          srcDoc: html,
-          sandbox: '',
-          title: file.name,
-          style: {
-            width: '100%',
-            height: '100%',
-            border: 'none',
-            backgroundColor: theme.background,
-          },
-        })}
-      </View>
-    );
-  }
-
-  return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <WebView
-        source={{ html }}
-        originWhitelist={['about:blank']}
-        javaScriptEnabled={false}
-        style={[styles.container, { backgroundColor: theme.background }]}
-      />
-    </View>
-  );
+  return <WebContentFrame html={html} title={file.name} style={styles.container} />;
 }
 
 const styles = StyleSheet.create({

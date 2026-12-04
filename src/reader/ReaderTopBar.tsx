@@ -29,7 +29,6 @@ interface ReaderTopBarProps {
   isHtmlNote?: boolean;
   htmlMode?: HtmlViewerMode;
   onChangeHtmlMode?: (mode: HtmlViewerMode) => void;
-  hasHtmlScripts?: boolean;
   sourceLineCount?: number;
   onBack: () => void;
   onOpenToc: () => void;
@@ -49,6 +48,7 @@ interface ReaderTopBarProps {
   onSelectTheme: (mode: ThemeMode) => void;
   onCopyMarkdown: () => void;
   onCopySource?: () => void;
+  onShare?: () => void;
   onExportMarkdown: () => void;
   onExportHtml: () => void;
   onExportPdf: () => void;
@@ -59,28 +59,6 @@ const DIRECTION_LABELS: Record<Direction, string> = {
   rtl: 'RTL',
   ltr: 'LTR',
 };
-
-const DISPLAY_MODE_OPTIONS: ReadonlyArray<{
-  value: ReaderDisplayMode;
-  label: string;
-  description: string;
-}> = [
-  {
-    value: 'reading',
-    label: 'Reading',
-    description: 'Clean themed typography, outline & highlights',
-  },
-  {
-    value: 'original',
-    label: 'Original',
-    description: "Author's layout with offline scripts",
-  },
-  {
-    value: 'source',
-    label: 'Source',
-    description: 'Raw intact document code',
-  },
-];
 
 const THEME_SHORT_LABELS: Record<ThemeMode, string> = {
   dark: 'Obsidian',
@@ -122,7 +100,6 @@ export function ReaderTopBar({
   isHtmlNote = false,
   htmlMode = 'reader',
   onChangeHtmlMode,
-  hasHtmlScripts = false,
   sourceLineCount,
   onBack,
   onOpenToc,
@@ -142,46 +119,41 @@ export function ReaderTopBar({
   onSelectTheme,
   onCopyMarkdown,
   onCopySource,
+  onShare,
   onExportMarkdown,
   onExportHtml,
   onExportPdf,
 }: ReaderTopBarProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
-  const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [scriptsBarDismissed, setScriptsBarDismissed] = useState(false);
 
-  const supportsOriginalMode = isHtmlNote && Boolean(onChangeHtmlMode);
+  const isOriginalHtmlMode =
+    isHtmlNote && htmlMode !== 'reader' && viewMode === 'rendered';
+
   const activeDisplayMode: ReaderDisplayMode =
     viewMode === 'source'
       ? 'source'
-      : supportsOriginalMode && htmlMode === 'interactive'
+      : isHtmlNote && htmlMode !== 'reader'
         ? 'original'
         : 'reading';
 
-  const isOriginalHtmlMode = activeDisplayMode === 'original';
-  const showPausedScriptsBar =
-    isHtmlNote &&
-    viewMode === 'rendered' &&
-    htmlMode === 'reader' &&
-    hasHtmlScripts &&
-    !scriptsBarDismissed;
-
-  const useCompactModeMenu =
-    supportsOriginalMode && (width < 360 || fontScale >= 1.3);
-
-  const modeOptions: readonly SegmentOption<ReaderDisplayMode>[] = supportsOriginalMode
-    ? [
-        { value: 'reading', label: 'Reading' },
-        { value: 'original', label: 'Original' },
-        { value: 'source', label: 'Source' },
-      ]
+  const modeOptions: readonly SegmentOption<ReaderDisplayMode>[] = isHtmlNote
+    ? htmlMode === 'reader'
+      ? [
+          { value: 'reading', label: 'Reading' },
+          { value: 'original', label: 'Original' },
+          { value: 'source', label: 'Source' },
+        ]
+      : [
+          { value: 'original', label: 'Original' },
+          { value: 'source', label: 'Source' },
+        ]
     : [
         { value: 'reading', label: 'Reading' },
         { value: 'source', label: 'Source' },
@@ -213,9 +185,6 @@ export function ReaderTopBar({
     }
   };
 
-  const activeModeLabel =
-    DISPLAY_MODE_OPTIONS.find((m) => m.value === activeDisplayMode)?.label ?? 'Reading';
-
   return (
     <>
       <View
@@ -224,6 +193,8 @@ export function ReaderTopBar({
           {
             backgroundColor: theme.panel,
             paddingTop: Math.max(8, insets.top + 4),
+            paddingLeft: Math.max(8, insets.left),
+            paddingRight: Math.max(8, insets.right),
           },
         ]}
       >
@@ -279,33 +250,54 @@ export function ReaderTopBar({
             <Ionicons name="list-outline" size={19} color={theme.text} />
           </AnimatedPressable>
 
-          <AnimatedPressable
-            style={[
-              styles.pillBtn,
-              { backgroundColor: theme.panel3, borderColor: theme.border },
-            ]}
-            onPress={onOpenNotes}
-            scaleTo={0.9}
-            accessibilityRole="button"
-            accessibilityLabel={
-              highlightCount > 0
-                ? `Open highlights panel, ${highlightCount} saved`
-                : 'Open highlights panel'
-            }
-          >
-            <MaterialCommunityIcons
-              name="marker"
-              size={18}
-              color={theme.text}
-            />
-            {highlightCount > 0 ? (
-              <View style={[styles.badge, { backgroundColor: theme.accent }]}>
-                <Text style={[styles.badgeText, { color: theme.onAccent }]}>
-                  {highlightCount > 99 ? '99+' : highlightCount}
-                </Text>
-              </View>
-            ) : null}
-          </AnimatedPressable>
+          {!isHtmlNote || highlightCount > 0 ? (
+            <AnimatedPressable
+              style={[
+                styles.pillBtn,
+                { backgroundColor: theme.panel3, borderColor: theme.border },
+              ]}
+              onPress={onOpenNotes}
+              scaleTo={0.9}
+              accessibilityRole="button"
+              accessibilityLabel={
+                highlightCount > 0
+                  ? `Open highlights panel, ${highlightCount} saved`
+                  : 'Open highlights panel'
+              }
+            >
+              <MaterialCommunityIcons
+                name="marker"
+                size={18}
+                color={theme.text}
+              />
+              {highlightCount > 0 ? (
+                <View style={[styles.badge, { backgroundColor: theme.accent }]}>
+                  <Text style={[styles.badgeText, { color: theme.onAccent }]}>
+                    {highlightCount > 99 ? '99+' : highlightCount}
+                  </Text>
+                </View>
+              ) : null}
+            </AnimatedPressable>
+          ) : null}
+
+          {onShare ? (
+            <AnimatedPressable
+              style={[
+                styles.pillBtn,
+                { backgroundColor: theme.panel3, borderColor: theme.border },
+              ]}
+              onPress={() => {
+                setAppearanceOpen(false);
+                setMenuOpen(false);
+                onShare();
+              }}
+              scaleTo={0.9}
+              accessibilityRole="button"
+              accessibilityLabel="Share note"
+            >
+              <Feather name="share-2" size={17} color={theme.text} />
+            </AnimatedPressable>
+          ) : null}
 
           <AnimatedPressable
             style={[
@@ -333,104 +325,40 @@ export function ReaderTopBar({
       <View
         style={[
           styles.modeBarRow,
-          { backgroundColor: theme.panel, borderBottomColor: theme.border },
+          {
+            backgroundColor: theme.panel,
+            borderBottomColor: theme.border,
+            paddingLeft: Math.max(16, insets.left),
+            paddingRight: Math.max(16, insets.right),
+          },
         ]}
       >
-        {useCompactModeMenu ? (
-          <TouchableOpacity
-            style={[
-              styles.compactModePill,
-              { backgroundColor: theme.surface, borderColor: theme.borderStrong },
-            ]}
-            onPress={() => setModeMenuOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`View mode: ${activeModeLabel}. Tap to change.`}
-          >
-            <Text style={[styles.compactModeText, { color: theme.text }]}>
-              {`View: ${activeModeLabel}`}
-            </Text>
-            <Feather name="chevron-down" size={16} color={theme.muted} />
-          </TouchableOpacity>
-        ) : (
-          <SegmentedControl<ReaderDisplayMode>
-            compact
-            value={activeDisplayMode}
-            onChange={handleSelectDisplayMode}
-            options={modeOptions}
-          />
-        )}
+        <SegmentedControl<ReaderDisplayMode>
+          compact
+          value={activeDisplayMode}
+          onChange={handleSelectDisplayMode}
+          options={modeOptions}
+        />
       </View>
-
-      {isOriginalHtmlMode ? (
-        <View
-          style={[
-            styles.statusStrip,
-            { backgroundColor: theme.surface, borderBottomColor: theme.border },
-          ]}
-        >
-          <Text style={[styles.statusStripText, { color: theme.muted }]} numberOfLines={2}>
-            Author's layout · Offline · Styles controlled by document
-          </Text>
-          {onChangeHtmlMode ? (
-            <TouchableOpacity
-              style={styles.statusActionBtn}
-              onPress={() => onChangeHtmlMode('reader')}
-              accessibilityRole="button"
-              accessibilityLabel="Switch to Reading View"
-            >
-              <Text style={[styles.statusActionText, { color: theme.accent }]}>
-                Reading View
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      ) : null}
-
-      {showPausedScriptsBar ? (
-        <View
-          style={[
-            styles.statusStrip,
-            { backgroundColor: theme.callout, borderBottomColor: theme.border },
-          ]}
-        >
-          <View style={styles.statusInfoRow}>
-            <Feather name="shield" size={14} color={theme.accent} />
-            <Text style={[styles.statusStripText, { color: theme.text }]} numberOfLines={2}>
-              Page scripts paused for safety
-            </Text>
-          </View>
-          <View style={styles.statusRightActions}>
-            {onChangeHtmlMode ? (
-              <TouchableOpacity
-                style={styles.statusActionBtn}
-                onPress={() => onChangeHtmlMode('interactive')}
-                accessibilityRole="button"
-                accessibilityLabel="Switch to Original view"
-              >
-                <Text style={[styles.statusActionText, { color: theme.accent }]}>
-                  Switch to Original
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-            <TouchableOpacity
-              style={styles.statusDismissBtn}
-              onPress={() => setScriptsBarDismissed(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss script notice"
-            >
-              <Feather name="x" size={16} color={theme.muted} />
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : null}
 
       {appearanceOpen ? (
         <View
           style={[
-            styles.appearancePanel,
+            styles.appearancePanelWrap,
             { backgroundColor: theme.surface, borderBottomColor: theme.border },
           ]}
         >
+          <ScrollView
+            style={{ maxHeight: Math.round(height * 0.56) }}
+            contentContainerStyle={[
+              styles.appearancePanel,
+              {
+                paddingLeft: Math.max(16, insets.left),
+                paddingRight: Math.max(16, insets.right),
+              },
+            ]}
+            bounces={false}
+          >
           {/* Text Size Row */}
           <View style={styles.appearanceRow}>
             <View style={styles.appearanceLabelGroup}>
@@ -500,16 +428,9 @@ export function ReaderTopBar({
 
           {/* 6-Theme Visual Swatches */}
           <View style={styles.appearanceSection}>
-            <View style={styles.appearanceLabelRow}>
-              <Text style={[styles.appearanceLabel, { color: theme.text }]}>
-                Theme
-              </Text>
-              {isOriginalHtmlMode ? (
-                <Text style={[styles.appearanceHint, { color: theme.muted }]}>
-                  Applies in Reading view
-                </Text>
-              ) : null}
-            </View>
+            <Text style={[styles.appearanceLabel, { color: theme.text }]}>
+              {isOriginalHtmlMode ? 'App UI Theme' : 'Theme'}
+            </Text>
             <View style={styles.swatchGrid}>
               {THEME_OPTIONS.map((t) => {
                 const active = t.mode === themeMode;
@@ -583,77 +504,9 @@ export function ReaderTopBar({
               </TouchableOpacity>
             )}
           </View>
+          </ScrollView>
         </View>
       ) : null}
-
-      {/* Compact View Mode Picker Modal (narrow screens / large fontScale) */}
-      <Modal
-        visible={modeMenuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setModeMenuOpen(false)}
-      >
-        <View style={[styles.sheetOverlay, { backgroundColor: theme.scrim }]}>
-          <TouchableOpacity
-            style={styles.sheetScrim}
-            activeOpacity={1}
-            onPress={() => setModeMenuOpen(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Close view mode picker"
-          />
-          <View
-            accessibilityViewIsModal={true}
-            style={[
-              styles.sheet,
-              {
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-                paddingBottom: Math.max(16, insets.bottom),
-              },
-            ]}
-          >
-            <View style={styles.handleRow}>
-              <View style={[styles.handle, { backgroundColor: theme.border }]} />
-            </View>
-            <Text style={[styles.sheetTitle, { color: theme.text }]}>
-              View Mode
-            </Text>
-            {DISPLAY_MODE_OPTIONS.map((opt) => {
-              const active = activeDisplayMode === opt.value;
-              return (
-                <TouchableOpacity
-                  key={opt.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  style={[
-                    styles.themeRow,
-                    {
-                      backgroundColor: active ? theme.accentSoft : 'transparent',
-                      borderColor: active ? theme.accent : theme.border,
-                    },
-                  ]}
-                  onPress={() => {
-                    setModeMenuOpen(false);
-                    handleSelectDisplayMode(opt.value);
-                  }}
-                >
-                  <View style={styles.exportInfo}>
-                    <Text style={[styles.exportLabel, { color: theme.text }]}>
-                      {opt.label}
-                    </Text>
-                    <Text style={[styles.exportSub, { color: theme.muted }]}>
-                      {opt.description}
-                    </Text>
-                  </View>
-                  {active ? (
-                    <Feather name="check" size={18} color={theme.accent} />
-                  ) : null}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      </Modal>
 
       {/* Overflow popover menu */}
       <Modal
@@ -662,13 +515,14 @@ export function ReaderTopBar({
         animationType="fade"
         onRequestClose={() => setMenuOpen(false)}
       >
-        <TouchableOpacity
-          style={[styles.popoverOverlay, { backgroundColor: theme.scrim }]}
-          activeOpacity={1}
-          onPress={() => setMenuOpen(false)}
-          accessibilityRole="button"
-          accessibilityLabel="Close reader options menu"
-        >
+        <View style={[styles.popoverOverlay, { backgroundColor: theme.scrim }]}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={() => setMenuOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close reader options menu"
+          />
           <View
             accessibilityViewIsModal={true}
             style={[
@@ -677,10 +531,14 @@ export function ReaderTopBar({
                 backgroundColor: theme.popover,
                 borderColor: theme.borderStrong,
                 top: Math.max(54, insets.top + 54),
+                right: Math.max(12, insets.right + 8),
               },
             ]}
-            onStartShouldSetResponder={() => true}
           >
+            <ScrollView
+              style={{ maxHeight: Math.round(height * 0.72) }}
+              bounces={false}
+            >
             <TouchableOpacity
               style={styles.menuRow}
               accessibilityRole="button"
@@ -690,16 +548,9 @@ export function ReaderTopBar({
               }}
             >
               <Feather name="sliders" size={17} color={theme.text} />
-              <View style={styles.menuTextWrap}>
-                <Text style={[styles.menuText, { color: theme.text }]}>
-                  Theme: {theme.label}
-                </Text>
-                {isOriginalHtmlMode ? (
-                  <Text style={[styles.menuSubText, { color: theme.muted }]}>
-                    Applies in Reading view
-                  </Text>
-                ) : null}
-              </View>
+              <Text style={[styles.menuText, styles.menuTextFlex, { color: theme.text }]}>
+                {isOriginalHtmlMode ? `App UI Theme: ${theme.label}` : `Theme: ${theme.label}`}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -738,6 +589,22 @@ export function ReaderTopBar({
                 ) : null}
               </View>
             </TouchableOpacity>
+
+            {onShare ? (
+              <TouchableOpacity
+                style={styles.menuRow}
+                accessibilityRole="button"
+                onPress={() => {
+                  setMenuOpen(false);
+                  onShare();
+                }}
+              >
+                <Feather name="share-2" size={17} color={theme.accent} />
+                <Text style={[styles.menuText, styles.menuTextFlex, { color: theme.text }]}>
+                  Share to apps...
+                </Text>
+              </TouchableOpacity>
+            ) : null}
 
             <TouchableOpacity
               style={styles.menuRow}
@@ -796,8 +663,9 @@ export function ReaderTopBar({
                 Delete
               </Text>
             </TouchableOpacity>
+            </ScrollView>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
 
       {/* 6-Theme Picker Bottom Sheet */}
@@ -822,6 +690,8 @@ export function ReaderTopBar({
               {
                 backgroundColor: theme.surface,
                 borderColor: theme.border,
+                paddingLeft: Math.max(16, insets.left),
+                paddingRight: Math.max(16, insets.right),
                 paddingBottom: Math.max(16, insets.bottom),
               },
             ]}
@@ -830,14 +700,9 @@ export function ReaderTopBar({
               <View style={[styles.handle, { backgroundColor: theme.border }]} />
             </View>
             <Text style={[styles.sheetTitle, { color: theme.text }]}>
-              Choose Theme
+              {isOriginalHtmlMode ? 'App UI Theme' : 'Choose Theme'}
             </Text>
-            {isOriginalHtmlMode ? (
-              <Text style={[styles.sheetNotice, { color: theme.muted }]}>
-                App themes apply in Reading view; Original preserves the document's styles.
-              </Text>
-            ) : null}
-            <ScrollView style={styles.themeScroll}>
+            <ScrollView style={styles.themeScroll} bounces={false}>
               {THEME_OPTIONS.map((t) => {
                 const active = t.mode === themeMode;
                 return (
@@ -894,6 +759,8 @@ export function ReaderTopBar({
               {
                 backgroundColor: theme.surface,
                 borderColor: theme.border,
+                paddingLeft: Math.max(16, insets.left),
+                paddingRight: Math.max(16, insets.right),
                 paddingBottom: Math.max(16, insets.bottom),
               },
             ]}
@@ -902,9 +769,10 @@ export function ReaderTopBar({
               <View style={[styles.handle, { backgroundColor: theme.border }]} />
             </View>
             <Text style={[styles.sheetTitle, { color: theme.text }]} numberOfLines={1}>
-              Export "{title || 'Note'}"
+              {`Export "${title || 'Note'}"`}
             </Text>
 
+            <ScrollView style={styles.themeScroll} bounces={false}>
             {isHtmlNote ? (
               <TouchableOpacity
                 style={styles.exportRow}
@@ -1023,6 +891,7 @@ export function ReaderTopBar({
                 </Text>
               </View>
             </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -1086,65 +955,13 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  compactModePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 11,
-    borderWidth: 1,
-  },
-  compactModeText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  statusStrip: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 6,
+  appearancePanelWrap: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  statusInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  statusRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  statusStripText: {
-    flex: 1,
-    fontSize: 12.5,
-    fontWeight: '500',
-  },
-  statusActionBtn: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  statusActionText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  statusDismissBtn: {
-    minWidth: 44,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   appearancePanel: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   appearanceRow: {
     flexDirection: 'row',
@@ -1157,12 +974,6 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     gap: 8,
   },
-  appearanceLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
   appearanceLabel: {
     fontSize: 13.5,
     fontWeight: '700',
@@ -1170,10 +981,6 @@ const styles = StyleSheet.create({
   appearanceValue: {
     fontSize: 12.5,
     fontWeight: '600',
-  },
-  appearanceHint: {
-    fontSize: 12,
-    fontWeight: '500',
   },
   appearanceSection: {
     gap: 8,
@@ -1328,12 +1135,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     paddingHorizontal: 4,
   },
-  sheetNotice: {
-    fontSize: 12.5,
-    marginBottom: 10,
-    paddingHorizontal: 4,
-  },
   themeScroll: {
+    flexShrink: 1,
     marginBottom: 8,
   },
   themeRow: {

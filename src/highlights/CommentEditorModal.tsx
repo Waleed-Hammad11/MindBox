@@ -1,21 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
-  View,
+  Platform,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView } from 'react-native-webview';
 import { useTheme } from '../theme';
 import { renderCommentToHtml } from '../domain/markdown';
 import { resolveEditorDirection } from '../editor/direction';
 import { themeToCssVars } from '../reader/template';
+import { WebContentFrame } from '../files/WebContentFrame';
 
 type ViewTab = 'edit' | 'both' | 'preview';
 type EditorLayoutMode = 'mini' | 'split' | 'full';
@@ -30,31 +31,27 @@ interface CommentEditorModalProps {
   onClose: () => void;
 }
 
-export function CommentEditorModal({
-  visible,
+function CommentEditorContent({
   quotedText,
   initialComment,
   isExisting,
   onSave,
   onAutosave,
   onClose,
-}: CommentEditorModalProps) {
+}: Omit<CommentEditorModalProps, 'visible'>) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   const [text, setText] = useState(initialComment);
   const [tab, setTab] = useState<ViewTab>('edit');
   const [layoutMode, setLayoutMode] = useState<EditorLayoutMode>('full');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (visible) {
-      setText(initialComment);
-      setTab('edit');
-    }
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [visible, initialComment]);
+  }, []);
 
   const handleChangeText = (next: string) => {
     setText(next);
@@ -81,8 +78,11 @@ export function CommentEditorModal({
     const body = renderCommentToHtml(text);
     return `<!DOCTYPE html><html dir="auto"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
 <style>
-  :root { ${vars} }
+  :root {
+${vars}
+  }
   body { margin: 0; padding: 14px; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif; font-size: 16px; line-height: 1.7; }
   h1,h2,h3 { color: var(--h2); margin: 8px 0 4px; }
   code { color: var(--h4); background: var(--panel3); padding: 2px 5px; border-radius: 5px; }
@@ -98,183 +98,219 @@ export function CommentEditorModal({
 </style></head><body>${body || '<p class="empty">Preview appears here…</p>'}</body></html>`;
   }, [text, theme]);
 
-  const renderPreviewPane = () => {
-    if (Platform.OS === 'web') {
-      return React.createElement('iframe', {
-        srcDoc: previewHtml,
-        sandbox: '',
-        title: 'Comment Preview',
-        style: {
-          flex: 1,
-          width: '100%',
-          height: '100%',
-          border: 'none',
-          backgroundColor: theme.background,
-        },
-      });
-    }
-    return (
-      <WebView
-        source={{ html: previewHtml }}
-        originWhitelist={['about:blank']}
-        javaScriptEnabled={false}
-        style={[styles.previewWebView, { backgroundColor: theme.background }]}
-      />
-    );
-  };
+  const isShortScreen = height < 480;
+  const isNarrowScreen = width < 520;
+  const useSideBySideSplit = tab === 'both' && !isShortScreen && !isNarrowScreen;
+  const dir = resolveEditorDirection('auto', text);
 
+  const miniHeight = isShortScreen
+    ? Math.max(220, Math.round(height * 0.86))
+    : Math.round(height * 0.62);
+  const splitMarginTop = isShortScreen
+    ? Math.max(12, insets.top)
+    : Math.round(height * 0.25);
+
+  return (
+    <View
+      style={[
+        styles.outer,
+        layoutMode === 'mini' && [
+          styles.miniOuter,
+          {
+            paddingLeft: Math.max(16, insets.left + 8),
+            paddingRight: Math.max(16, insets.right + 8),
+            paddingTop: Math.max(12, insets.top),
+            paddingBottom: Math.max(12, insets.bottom),
+          },
+        ],
+        { backgroundColor: layoutMode === 'full' ? theme.background : theme.scrim },
+      ]}
+    >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        accessibilityViewIsModal={true}
+        style={[
+          styles.sheet,
+          layoutMode === 'mini' && [
+            styles.miniSheet,
+            {
+              height: miniHeight,
+              maxHeight: Math.max(220, height - insets.top - insets.bottom - 24),
+            },
+          ],
+          layoutMode === 'split' && [
+            styles.splitSheet,
+            { marginTop: splitMarginTop },
+          ],
+          {
+            backgroundColor: theme.background,
+            borderColor: theme.border,
+            paddingTop: layoutMode === 'full' ? Math.max(10, insets.top) : 10,
+            paddingBottom: Math.max(12, insets.bottom),
+            paddingLeft: layoutMode === 'mini' ? 0 : insets.left,
+            paddingRight: layoutMode === 'mini' ? 0 : insets.right,
+          },
+        ]}
+      >
+        <View style={[styles.header, { borderBottomColor: theme.border }]}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close comment editor"
+          >
+            <Feather name="x" size={20} color={theme.text} />
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: theme.text }]}>
+            Comment Editor
+          </Text>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() =>
+              setLayoutMode((m) =>
+                m === 'full' ? 'split' : m === 'split' ? 'mini' : 'full',
+              )
+            }
+            accessibilityRole="button"
+            accessibilityLabel={`Switch editor layout, currently ${layoutMode}`}
+          >
+            <Feather
+              name={layoutMode === 'full' ? 'minimize-2' : 'maximize-2'}
+              size={17}
+              color={theme.muted}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.saveBtn, { backgroundColor: theme.accent }]}
+            onPress={handleCommitSave}
+            accessibilityRole="button"
+            accessibilityLabel="Save comment"
+          >
+            <Text style={[styles.saveText, { color: theme.onAccent }]}>Save</Text>
+          </TouchableOpacity>
+        </View>
+
+        {!isShortScreen || layoutMode === 'full' ? (
+          <Text
+            style={[styles.quote, { color: theme.muted }]}
+            numberOfLines={isShortScreen ? 1 : 2}
+          >
+            {`"${quotedText}"`}
+          </Text>
+        ) : null}
+
+        <View
+          accessibilityRole="tablist"
+          style={[
+            styles.tabs,
+            isShortScreen && styles.tabsCompact,
+            { backgroundColor: theme.panel, borderColor: theme.border },
+          ]}
+        >
+          {(['edit', 'both', 'preview'] as const).map((t) => {
+            const active = tab === t;
+            return (
+              <TouchableOpacity
+                key={t}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={[styles.tabBtn, active && { backgroundColor: theme.accent }]}
+                onPress={() => setTab(t)}
+              >
+                <Text
+                  style={[
+                    styles.tabText,
+                    { color: active ? theme.onAccent : theme.muted },
+                  ]}
+                >
+                  {t === 'edit' ? 'Edit' : t === 'both' ? 'Both' : 'Preview'}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={[styles.workspace, useSideBySideSplit && styles.splitRow]}>
+          {tab !== 'preview' ? (
+            <TextInput
+              style={[
+                styles.input,
+                tab === 'both' && styles.halfPane,
+                {
+                  color: theme.text,
+                  backgroundColor: theme.inputBg,
+                  borderColor: theme.border,
+                  textAlign: dir === 'rtl' ? 'right' : 'left',
+                  writingDirection: dir,
+                },
+              ]}
+              value={text}
+              onChangeText={handleChangeText}
+              placeholder="Write comment (Markdown & $LaTeX$ supported)..."
+              placeholderTextColor={theme.muted}
+              multiline
+              textAlignVertical="top"
+              autoFocus
+              onKeyPress={(e) => {
+                const native = e.nativeEvent as {
+                  key?: string;
+                  ctrlKey?: boolean;
+                  metaKey?: boolean;
+                };
+                if (native.key === 'Enter' && (native.ctrlKey || native.metaKey)) {
+                  handleCommitSave();
+                }
+              }}
+            />
+          ) : null}
+
+          {tab !== 'edit' ? (
+            <View
+              style={[
+                styles.previewBox,
+                tab === 'both' && styles.halfPane,
+                { borderColor: theme.border },
+              ]}
+            >
+              <WebContentFrame
+                html={previewHtml}
+                title="Comment Preview"
+                style={styles.previewFrame}
+              />
+            </View>
+          ) : null}
+        </View>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+export function CommentEditorModal({
+  visible,
+  quotedText,
+  initialComment,
+  isExisting,
+  onSave,
+  onAutosave,
+  onClose,
+}: CommentEditorModalProps) {
   return (
     <Modal
       visible={visible}
-      transparent={layoutMode !== 'full'}
+      transparent
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View
-        style={[
-          styles.outer,
-          layoutMode === 'mini' && styles.miniOuter,
-          { backgroundColor: layoutMode === 'full' ? theme.background : theme.scrim },
-        ]}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          accessibilityViewIsModal={true}
-          style={[
-            styles.sheet,
-            layoutMode === 'mini' && styles.miniSheet,
-            layoutMode === 'split' && styles.splitSheet,
-            {
-              backgroundColor: theme.background,
-              borderColor: theme.border,
-              paddingTop: layoutMode === 'full' ? Math.max(10, insets.top) : 10,
-              paddingBottom: Math.max(12, insets.bottom),
-            },
-          ]}
-        >
-          <View style={[styles.header, { borderBottomColor: theme.border }]}>
-            <TouchableOpacity
-              style={styles.iconBtn}
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Close comment editor"
-            >
-              <Feather name="x" size={20} color={theme.text} />
-            </TouchableOpacity>
-            <Text style={[styles.headerTitle, { color: theme.text }]}>
-              Comment Editor
-            </Text>
-            <TouchableOpacity
-              style={styles.iconBtn}
-              onPress={() =>
-                setLayoutMode((m) =>
-                  m === 'full' ? 'split' : m === 'split' ? 'mini' : 'full',
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel={`Switch editor layout, currently ${layoutMode}`}
-            >
-              <Feather
-                name={layoutMode === 'full' ? 'minimize-2' : 'maximize-2'}
-                size={17}
-                color={theme.muted}
-              />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.saveBtn, { backgroundColor: theme.accent }]}
-              onPress={handleCommitSave}
-              accessibilityRole="button"
-              accessibilityLabel="Save comment"
-            >
-              <Text style={[styles.saveText, { color: theme.onAccent }]}>Save</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={[styles.quote, { color: theme.muted }]} numberOfLines={2}>
-            "{quotedText}"
-          </Text>
-
-          <View
-            accessibilityRole="tablist"
-            style={[
-              styles.tabs,
-              { backgroundColor: theme.panel, borderColor: theme.border },
-            ]}
-          >
-            {(['edit', 'both', 'preview'] as const).map((t) => {
-              const active = tab === t;
-              return (
-                <TouchableOpacity
-                  key={t}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  style={[styles.tabBtn, active && { backgroundColor: theme.accent }]}
-                  onPress={() => setTab(t)}
-                >
-                  <Text
-                    style={[
-                      styles.tabText,
-                      { color: active ? theme.onAccent : theme.muted },
-                    ]}
-                  >
-                    {t === 'edit' ? 'Edit' : t === 'both' ? 'Both' : 'Preview'}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <View style={[styles.workspace, tab === 'both' && styles.splitRow]}>
-            {tab !== 'preview' ? (
-              <TextInput
-                style={[
-                  styles.input,
-                  tab === 'both' && styles.halfPane,
-                  {
-                    color: theme.text,
-                    backgroundColor: theme.inputBg,
-                    borderColor: theme.border,
-                    textAlign:
-                      resolveEditorDirection('auto', text) === 'rtl'
-                        ? 'right'
-                        : 'left',
-                    writingDirection: resolveEditorDirection('auto', text),
-                  },
-                ]}
-                value={text}
-                onChangeText={handleChangeText}
-                placeholder="Write comment (Markdown & $LaTeX$ supported)..."
-                placeholderTextColor={theme.muted}
-                multiline
-                textAlignVertical="top"
-                autoFocus
-                onKeyPress={(e) => {
-                  const native = e.nativeEvent as {
-                    key?: string;
-                    ctrlKey?: boolean;
-                    metaKey?: boolean;
-                  };
-                  if (native.key === 'Enter' && (native.ctrlKey || native.metaKey)) {
-                    handleCommitSave();
-                  }
-                }}
-              />
-            ) : null}
-
-            {tab !== 'edit' ? (
-              <View
-                style={[
-                  styles.previewBox,
-                  tab === 'both' && styles.halfPane,
-                  { borderColor: theme.border },
-                ]}
-              >
-                {renderPreviewPane()}
-              </View>
-            ) : null}
-          </View>
-        </KeyboardAvoidingView>
-      </View>
+      {visible ? (
+        <CommentEditorContent
+          quotedText={quotedText}
+          initialComment={initialComment}
+          isExisting={isExisting}
+          onSave={onSave}
+          onAutosave={onAutosave}
+          onClose={onClose}
+        />
+      ) : null}
     </Modal>
   );
 }
@@ -285,20 +321,17 @@ const styles = StyleSheet.create({
   },
   miniOuter: {
     justifyContent: 'center',
-    padding: 16,
   },
   sheet: {
     flex: 1,
   },
   miniSheet: {
     flex: 0,
-    height: '62%',
     borderRadius: 16,
     borderWidth: 1,
     overflow: 'hidden',
   },
   splitSheet: {
-    marginTop: '30%',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderTopWidth: 1,
@@ -324,7 +357,8 @@ const styles = StyleSheet.create({
   },
   saveBtn: {
     paddingHorizontal: 16,
-    minHeight: 40,
+    minWidth: 44,
+    minHeight: 44,
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
@@ -347,9 +381,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
   },
+  tabsCompact: {
+    marginVertical: 6,
+  },
   tabBtn: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
@@ -368,6 +405,7 @@ const styles = StyleSheet.create({
   },
   halfPane: {
     flex: 1,
+    minHeight: 100,
   },
   input: {
     flex: 1,
@@ -383,7 +421,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
   },
-  previewWebView: {
+  previewFrame: {
     flex: 1,
   },
 });

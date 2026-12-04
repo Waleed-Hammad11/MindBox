@@ -1,6 +1,14 @@
 import React from 'react';
-import { ScrollView, TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import {
+  I18nManager,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { Folder } from '../data/types';
 
@@ -11,15 +19,28 @@ interface BreadcrumbProps {
 
 export function Breadcrumb({ path, onNavigate }: BreadcrumbProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const chevronName = I18nManager.isRTL ? 'chevron-left' : 'chevron-right';
 
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
       style={[styles.container, { borderBottomColor: theme.border }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        {
+          paddingLeft: 16 + insets.left,
+          paddingRight: 16 + insets.right,
+        },
+      ]}
     >
-      <TouchableOpacity onPress={() => onNavigate(null)} style={styles.segment}>
+      <TouchableOpacity
+        onPress={() => onNavigate(null)}
+        style={styles.segment}
+        accessibilityRole="button"
+        accessibilityLabel="Navigate to Home"
+      >
         <Text style={[styles.text, { color: theme.muted }]}>Home</Text>
       </TouchableOpacity>
       {path.map((folder, i) => {
@@ -27,7 +48,7 @@ export function Breadcrumb({ path, onNavigate }: BreadcrumbProps) {
         return (
           <View key={folder.id} style={styles.segmentRow}>
             <Feather
-              name="chevron-right"
+              name={chevronName}
               size={14}
               color={theme.muted}
               style={styles.separator}
@@ -36,6 +57,8 @@ export function Breadcrumb({ path, onNavigate }: BreadcrumbProps) {
               <TouchableOpacity
                 onPress={() => onNavigate(folder.id)}
                 style={styles.segment}
+                accessibilityRole="button"
+                accessibilityLabel={`Navigate to ${folder.name}`}
               >
                 <Text style={[styles.text, { color: theme.muted }]}>
                   {folder.name}
@@ -56,11 +79,10 @@ export function Breadcrumb({ path, onNavigate }: BreadcrumbProps) {
 const styles = StyleSheet.create({
   container: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    maxHeight: 44,
   },
   content: {
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingVertical: 2,
   },
   segmentRow: {
     flexDirection: 'row',

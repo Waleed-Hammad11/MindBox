@@ -11,7 +11,7 @@ export default function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { theme: themeMode, setTheme } = useSettingsStore();
+  const { setTheme } = useSettingsStore();
 
   const toggleTheme = () => {
     void setTheme(theme.isDark ? 'light' : 'dark');
@@ -21,7 +21,12 @@ export default function HomeScreen() {
     <AnimatedPressable
       style={[
         styles.searchPill,
-        { backgroundColor: theme.panel3, borderColor: theme.border },
+        {
+          backgroundColor: theme.panel3,
+          borderColor: theme.border,
+          marginLeft: 16 + insets.left,
+          marginRight: 16 + insets.right,
+        },
       ]}
       onPress={() => router.push('/search')}
       scaleTo={0.985}
@@ -44,12 +49,14 @@ export default function HomeScreen() {
             backgroundColor: theme.panel,
             borderBottomColor: theme.border,
             paddingTop: Math.max(10, insets.top + 6),
+            paddingLeft: Math.max(16, insets.left + 8),
+            paddingRight: Math.max(16, insets.right + 8),
           },
         ]}
       >
         <View style={styles.brandRow}>
-          <View style={[styles.logoBox, { backgroundColor: theme.h2 }]}>
-            <Text style={styles.logoLetter}>M</Text>
+          <View style={[styles.logoBox, { backgroundColor: theme.accent }]}>
+            <Text style={[styles.logoLetter, { color: theme.onAccent }]}>M</Text>
           </View>
           <Text style={[styles.brandTitle, { color: theme.text }]}>
             MindBox
@@ -92,7 +99,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -109,7 +115,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   logoLetter: {
-    color: '#fff',
     fontSize: 16,
     fontWeight: '800',
   },
@@ -131,7 +136,6 @@ const styles = StyleSheet.create({
   searchPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
     marginTop: 14,
     marginBottom: 4,
     paddingHorizontal: 14,

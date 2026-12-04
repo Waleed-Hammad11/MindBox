@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { TouchableOpacity, View, Text, Modal, StyleSheet } from 'react-native';
+import {
+  TouchableOpacity,
+  View,
+  Text,
+  Modal,
+  ScrollView,
+  useWindowDimensions,
+  StyleSheet,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
@@ -21,6 +29,7 @@ export function FAB({
 }: FABProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const handleOption = (action: () => void) => {
@@ -32,7 +41,10 @@ export function FAB({
     <>
       <View
         pointerEvents="box-none"
-        style={[styles.fabWrapper, { bottom: 24 + insets.bottom }]}
+        style={[
+          styles.fabWrapper,
+          { bottom: 24 + insets.bottom, end: 20 + insets.right },
+        ]}
       >
         <AnimatedPressable
           style={[styles.fab, { backgroundColor: theme.accent }]}
@@ -64,9 +76,12 @@ export function FAB({
             style={[
               styles.sheet,
               {
+                maxHeight: Math.round(height * 0.85),
                 backgroundColor: theme.surface,
                 borderColor: theme.border,
                 paddingBottom: Math.max(16, insets.bottom),
+                paddingLeft: Math.max(16, insets.left),
+                paddingRight: Math.max(16, insets.right),
               },
             ]}
           >
@@ -74,76 +89,78 @@ export function FAB({
               <View style={[styles.handle, { backgroundColor: theme.border }]} />
             </View>
 
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => handleOption(onNewMarkdownNote)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-            >
-              <IconBadge
-                name="file-text"
-                color={theme.h2}
-                backgroundColor={theme.mdIconBg}
-              />
-              <Text style={[styles.menuText, { color: theme.text }]}>
-                New note
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => handleOption(onNewHtmlNote)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-            >
-              <IconBadge
-                name="code"
-                color={theme.h4}
-                backgroundColor={theme.htmlIconBg}
-              />
-              <Text style={[styles.menuText, { color: theme.text }]}>
-                New HTML note
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.menuItem}
-              onPress={() => handleOption(onNewFolder)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-            >
-              <IconBadge
-                name="folder"
-                color={theme.h3}
-                backgroundColor={theme.accentSoft}
-              />
-              <Text style={[styles.menuText, { color: theme.text }]}>
-                New folder
-              </Text>
-            </TouchableOpacity>
-
-            {onImportFile ? (
+            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
               <TouchableOpacity
                 style={styles.menuItem}
-                onPress={() => handleOption(onImportFile)}
+                onPress={() => handleOption(onNewMarkdownNote)}
                 activeOpacity={0.7}
                 accessibilityRole="button"
               >
                 <IconBadge
-                  name="download"
-                  color={theme.h1}
-                  backgroundColor={theme.callout}
+                  name="file-text"
+                  color={theme.h2}
+                  backgroundColor={theme.mdIconBg}
                 />
-                <View style={styles.menuLabelWrap}>
-                  <Text style={[styles.menuText, { color: theme.text }]}>
-                    Import study files
-                  </Text>
-                  <Text style={[styles.menuSub, { color: theme.muted }]}>
-                    PDF, Markdown, HTML, Images, Word, PPT, Excel...
-                  </Text>
-                </View>
+                <Text style={[styles.menuText, { color: theme.text }]}>
+                  New note
+                </Text>
               </TouchableOpacity>
-            ) : null}
+
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => handleOption(onNewHtmlNote)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+              >
+                <IconBadge
+                  name="code"
+                  color={theme.h4}
+                  backgroundColor={theme.htmlIconBg}
+                />
+                <Text style={[styles.menuText, { color: theme.text }]}>
+                  New HTML note
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => handleOption(onNewFolder)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+              >
+                <IconBadge
+                  name="folder"
+                  color={theme.h3}
+                  backgroundColor={theme.accentSoft}
+                />
+                <Text style={[styles.menuText, { color: theme.text }]}>
+                  New folder
+                </Text>
+              </TouchableOpacity>
+
+              {onImportFile ? (
+                <TouchableOpacity
+                  style={styles.menuItem}
+                  onPress={() => handleOption(onImportFile)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                >
+                  <IconBadge
+                    name="download"
+                    color={theme.h1}
+                    backgroundColor={theme.callout}
+                  />
+                  <View style={styles.menuLabelWrap}>
+                    <Text style={[styles.menuText, { color: theme.text }]}>
+                      Import Files
+                    </Text>
+                    <Text style={[styles.menuSub, { color: theme.muted }]}>
+                      PDF, Markdown, HTML, Images, Word, PPT, Excel
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ) : null}
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -154,7 +171,6 @@ export function FAB({
 const styles = StyleSheet.create({
   fabWrapper: {
     position: 'absolute',
-    right: 20,
     zIndex: 20,
   },
   fab: {
@@ -180,7 +196,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     borderTopWidth: 1,
-    paddingHorizontal: 16,
     paddingTop: 4,
   },
   handleRow: {

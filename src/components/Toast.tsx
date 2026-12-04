@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
+import { detectTextDirection } from '../editor/direction';
 
 export type ToastTone = 'success' | 'error' | 'info' | 'warning';
 
@@ -12,6 +13,7 @@ interface ToastProps {
   tone?: ToastTone;
   actionLabel?: string;
   onAction?: () => void;
+  onDismiss?: () => void;
 }
 
 export function Toast({
@@ -20,15 +22,30 @@ export function Toast({
   tone = 'success',
   actionLabel,
   onAction,
+  onDismiss,
 }: ToastProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const anim = useRef(new Animated.Value(0)).current;
+  const [anim] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(visible);
+  const [prevKey, setPrevKey] = useState(`${visible}:${message}`);
+  const [locallyDismissed, setLocallyDismissed] = useState(false);
+
+  const currentKey = `${visible}:${message}`;
+  if (currentKey !== prevKey) {
+    setPrevKey(currentKey);
+    if (visible && !mounted) {
+      setMounted(true);
+    }
+    if (locallyDismissed) {
+      setLocallyDismissed(false);
+    }
+  }
+
+  const effectiveVisible = visible && !locallyDismissed;
 
   useEffect(() => {
-    if (visible) {
-      setMounted(true);
+    if (effectiveVisible) {
       Animated.spring(anim, {
         toValue: 1,
         useNativeDriver: true,
@@ -44,9 +61,9 @@ export function Toast({
         if (finished) setMounted(false);
       });
     }
-  }, [visible, anim]);
+  }, [effectiveVisible, anim]);
 
-  if (!mounted && !visible) return null;
+  if (!mounted && !effectiveVisible) return null;
 
   const translateY = anim.interpolate({
     inputRange: [0, 1],
@@ -60,6 +77,13 @@ export function Toast({
     info: { icon: 'info', color: theme.accent },
   };
   const { icon, color } = toneConfig[tone];
+  const msgDir = detectTextDirection(message);
+  const showDismiss = tone === 'error' || Boolean(onDismiss);
+
+  const handleDismiss = () => {
+    setLocallyDismissed(true);
+    onDismiss?.();
+  };
 
   return (
     <Animated.View
@@ -67,6 +91,8 @@ export function Toast({
       style={[
         styles.wrapper,
         {
+          left: Math.max(16, insets.left),
+          right: Math.max(16, insets.right),
           bottom: 16 + insets.bottom,
           opacity: anim,
           transform: [{ translateY }],
@@ -84,7 +110,17 @@ export function Toast({
         <View style={[styles.iconBox, { borderColor: color }]}>
           <Feather name={icon} size={13} color={color} />
         </View>
-        <Text style={[styles.message, { color: theme.text }]} numberOfLines={2}>
+        <Text
+          style={[
+            styles.message,
+            {
+              color: theme.text,
+              textAlign: msgDir === 'rtl' ? 'right' : 'left',
+              writingDirection: msgDir,
+            },
+          ]}
+          numberOfLines={3}
+        >
           {message}
         </Text>
         {actionLabel && onAction ? (
@@ -99,6 +135,16 @@ export function Toast({
             </Text>
           </TouchableOpacity>
         ) : null}
+        {showDismiss ? (
+          <TouchableOpacity
+            onPress={handleDismiss}
+            style={styles.dismissBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss notification"
+          >
+            <Feather name="x" size={16} color={theme.muted} />
+          </TouchableOpacity>
+        ) : null}
       </View>
     </Animated.View>
   );
@@ -107,8 +153,6 @@ export function Toast({
 const styles = StyleSheet.create({
   wrapper: {
     position: 'absolute',
-    left: 16,
-    right: 16,
     alignItems: 'center',
     zIndex: 80,
   },
@@ -153,5 +197,12 @@ const styles = StyleSheet.create({
   actionText: {
     fontSize: 13.5,
     fontWeight: '700',
+  },
+  dismissBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginEnd: -6,
   },
 });

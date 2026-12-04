@@ -1,6 +1,16 @@
 import React from 'react';
-import { Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import {
+  Modal,
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  useWindowDimensions,
+  StyleSheet,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
+import { detectTextDirection } from '../editor/direction';
 
 interface ConfirmDialogProps {
   visible: boolean;
@@ -24,44 +34,90 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const confirmBg = confirmTone === 'primary' ? theme.accent : theme.danger;
   const confirmFg = confirmTone === 'primary' ? theme.onAccent : theme.onDanger;
+  const titleDir = detectTextDirection(title);
+  const messageDir = detectTextDirection(message);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={[styles.overlay, { backgroundColor: theme.scrim }]}>
+      <View
+        style={[
+          styles.overlay,
+          {
+            backgroundColor: theme.scrim,
+            paddingLeft: Math.max(16, insets.left),
+            paddingRight: Math.max(16, insets.right),
+            paddingTop: Math.max(16, insets.top),
+            paddingBottom: Math.max(16, insets.bottom),
+          },
+        ]}
+      >
         <View
           accessibilityViewIsModal={true}
           style={[
             styles.dialog,
-            { backgroundColor: theme.surface, borderColor: theme.border },
+            {
+              maxHeight: Math.round(height * 0.85),
+              backgroundColor: theme.surface,
+              borderColor: theme.border,
+            },
           ]}
         >
-          <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
-          <Text style={[styles.message, { color: theme.muted }]}>{message}</Text>
-          {linkPreview ? (
-            <Text style={[styles.linkPreview, { color: theme.accent }]} numberOfLines={2}>
-              {linkPreview}
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+            <Text
+              accessibilityRole="header"
+              style={[
+                styles.title,
+                {
+                  color: theme.text,
+                  textAlign: titleDir === 'rtl' ? 'right' : 'left',
+                  writingDirection: titleDir,
+                },
+              ]}
+            >
+              {title}
             </Text>
-          ) : null}
-          <View style={styles.buttons}>
-            <TouchableOpacity
-              style={[styles.button, { backgroundColor: theme.panel2 }]}
-              onPress={onCancel}
-              activeOpacity={0.75}
-              accessibilityRole="button"
+            <Text
+              style={[
+                styles.message,
+                {
+                  color: theme.muted,
+                  textAlign: messageDir === 'rtl' ? 'right' : 'left',
+                  writingDirection: messageDir,
+                },
+              ]}
             >
-              <Text style={[styles.buttonText, { color: theme.text }]}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.button, { backgroundColor: confirmBg }]}
-              onPress={onConfirm}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-            >
-              <Text style={[styles.buttonText, { color: confirmFg }]}>{confirmLabel}</Text>
-            </TouchableOpacity>
-          </View>
+              {message}
+            </Text>
+            {linkPreview ? (
+              <Text style={[styles.linkPreview, { color: theme.accent }]} numberOfLines={2}>
+                {linkPreview}
+              </Text>
+            ) : null}
+            <View style={styles.buttons}>
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: theme.panel2 }]}
+                onPress={onCancel}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
+              >
+                <Text style={[styles.buttonText, { color: theme.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: confirmBg }]}
+                onPress={onConfirm}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={confirmLabel}
+              >
+                <Text style={[styles.buttonText, { color: confirmFg }]}>{confirmLabel}</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -73,7 +129,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
   },
   dialog: {
     width: '100%',

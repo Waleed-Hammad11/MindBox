@@ -1,5 +1,12 @@
 import React from 'react';
-import { ScrollView, TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import {
+  Platform,
+  ScrollView,
+  TouchableOpacity,
+  Text,
+  View,
+  StyleSheet,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme';
 import type { ToolbarAction } from './types';
@@ -140,10 +147,18 @@ const styles = StyleSheet.create({
   },
   italicText: {
     fontStyle: 'italic',
-    fontFamily: 'serif',
+    fontFamily: Platform.select({
+      ios: 'Georgia',
+      android: 'serif',
+      default: 'serif',
+    }),
   },
   monoText: {
-    fontFamily: 'monospace',
+    fontFamily: Platform.select({
+      ios: 'Menlo',
+      android: 'monospace',
+      default: 'monospace',
+    }),
     fontSize: 13.5,
   },
   disabled: {

@@ -1,9 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { I18nManager, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { Folder } from '../data/types';
 import type { FolderCounts } from '../state/folder-store';
+import { detectTextDirection } from '../editor/direction';
 import { formatRelativeDate } from '../utils/date';
 import { IconBadge } from './IconBadge';
 import { AnimatedPressable } from './AnimatedPressable';
@@ -39,14 +41,27 @@ export function FolderCard({
   onLongPress,
 }: FolderCardProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const subtitle = buildSubtitle(folder, counts);
+  const titleDirection = detectTextDirection(folder.name);
+  const chevronName = I18nManager.isRTL ? 'chevron-left' : 'chevron-right';
 
   return (
     <AnimatedPressable
-      style={[styles.row, { borderBottomColor: theme.border }]}
+      style={[
+        styles.row,
+        {
+          borderBottomColor: theme.border,
+          paddingLeft: 16 + insets.left,
+          paddingRight: 16 + insets.right,
+        },
+      ]}
       onPress={onPress}
       onLongPress={onLongPress}
       scaleTo={0.985}
+      accessibilityRole="button"
+      accessibilityLabel={`Folder ${folder.name}, ${subtitle}`}
+      accessibilityHint="Double tap and hold for options"
     >
       <IconBadge
         name="folder"
@@ -54,14 +69,20 @@ export function FolderCard({
         backgroundColor={theme.folderIconBg}
       />
       <View style={styles.info}>
-        <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
+        <Text
+          style={[
+            styles.name,
+            { color: theme.text, writingDirection: titleDirection },
+          ]}
+          numberOfLines={1}
+        >
           {folder.name}
         </Text>
         <Text style={[styles.subtitle, { color: theme.muted }]} numberOfLines={1}>
           {subtitle}
         </Text>
       </View>
-      <Feather name="chevron-right" size={18} color={theme.muted} />
+      <Feather name={chevronName} size={18} color={theme.muted} />
     </AnimatedPressable>
   );
 }
@@ -70,7 +91,6 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     minHeight: 62,

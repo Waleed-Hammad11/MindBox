@@ -1,6 +1,7 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 
 interface EmptyStateProps {
@@ -21,9 +22,23 @@ export function EmptyState({
   onSecondaryAction,
 }: EmptyStateProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={[
+        styles.container,
+        {
+          paddingLeft: 32 + insets.left,
+          paddingRight: 32 + insets.right,
+          paddingTop: 24,
+          paddingBottom: 60 + insets.bottom,
+        },
+      ]}
+      bounces={false}
+      showsVerticalScrollIndicator={false}
+    >
       <View style={[styles.iconBox, { backgroundColor: theme.panel3 }]}>
         <Feather name="file-text" size={30} color={theme.accent} />
       </View>
@@ -36,6 +51,7 @@ export function EmptyState({
           onPress={onPrimaryAction}
           activeOpacity={0.8}
           accessibilityRole="button"
+          accessibilityLabel={primaryLabel}
         >
           <Feather name="plus" size={18} color={theme.onAccent} />
           <Text style={[styles.primaryText, { color: theme.onAccent }]}>
@@ -53,23 +69,25 @@ export function EmptyState({
           onPress={onSecondaryAction}
           activeOpacity={0.75}
           accessibilityRole="button"
+          accessibilityLabel={secondaryLabel}
         >
           <Text style={[styles.secondaryText, { color: theme.accent }]}>
             {secondaryLabel}
           </Text>
         </TouchableOpacity>
       ) : null}
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  scroll: {
     flex: 1,
+  },
+  container: {
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 32,
-    paddingBottom: 60,
   },
   iconBox: {
     width: 68,

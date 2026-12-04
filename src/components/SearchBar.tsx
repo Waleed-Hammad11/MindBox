@@ -2,6 +2,7 @@ import React, { type ComponentRef } from 'react';
 import { View, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme';
+import { detectTextDirection } from '../editor/direction';
 
 interface SearchBarProps {
   value: string;
@@ -21,6 +22,7 @@ export function SearchBar({
   compact = false,
 }: SearchBarProps) {
   const theme = useTheme();
+  const inputDir = detectTextDirection(value);
 
   return (
     <View
@@ -33,11 +35,20 @@ export function SearchBar({
       <Feather name="search" size={17} color={theme.muted} style={styles.icon} />
       <TextInput
         ref={inputRef}
-        style={[styles.input, { color: theme.text }]}
+        style={[
+          styles.input,
+          {
+            color: theme.text,
+            textAlign: inputDir === 'rtl' ? 'right' : 'left',
+            writingDirection: inputDir,
+          },
+        ]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={theme.muted}
+        accessibilityRole="search"
+        accessibilityLabel={placeholder}
         returnKeyType="search"
         autoCapitalize="none"
         autoCorrect={false}
@@ -46,6 +57,7 @@ export function SearchBar({
         <TouchableOpacity
           onPress={onClear}
           style={styles.clearBtn}
+          accessibilityRole="button"
           accessibilityLabel="Clear search"
         >
           <Feather name="x" size={17} color={theme.muted} />
@@ -69,7 +81,7 @@ const styles = StyleSheet.create({
     margin: 0,
   },
   icon: {
-    marginRight: 10,
+    marginEnd: 10,
   },
   input: {
     flex: 1,
@@ -77,8 +89,8 @@ const styles = StyleSheet.create({
     minHeight: 42,
   },
   clearBtn: {
-    minWidth: 36,
-    minHeight: 40,
+    minWidth: 44,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },

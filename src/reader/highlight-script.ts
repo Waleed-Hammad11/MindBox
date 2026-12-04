@@ -38,7 +38,7 @@ export function buildHighlightScript(initialHighlightsJson = '[]'): string {
     } else {
       top = Math.min(window.innerHeight - 140, Math.max(12, top));
     }
-    var left = Math.min(window.innerWidth - 280, Math.max(12, rect.left));
+    var left = Math.max(8, Math.min(window.innerWidth - Math.min(280, window.innerWidth - 16) - 8, rect.left));
     card.style.top = top + 'px';
     card.style.left = left + 'px';
     activeHoverHighlightId = mark.getAttribute('data-highlight-id');

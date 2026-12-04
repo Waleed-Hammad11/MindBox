@@ -6,6 +6,9 @@ import {
   Text,
   TouchableOpacity,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
   StyleSheet,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -14,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme';
 import type { FolderFile, Note } from '../src/data/types';
 import { formatFileSize } from '../src/data/file-storage';
+import { detectTextDirection } from '../src/editor/direction';
 import { getDB } from '../src/state';
 import {
   SearchBar,
@@ -154,12 +158,15 @@ export default function SearchScreen() {
               backgroundColor: theme.panel,
               borderBottomColor: theme.border,
               paddingTop: Math.max(10, insets.top + 6),
+              paddingLeft: Math.max(12, insets.left + 8),
+              paddingRight: Math.max(16, insets.right + 8),
             },
           ]}
         >
           <TouchableOpacity
             onPress={() => router.back()}
             style={styles.backBtn}
+            accessibilityRole="button"
             accessibilityLabel="Back"
           >
             <Feather name="chevron-left" size={24} color={theme.text} />
@@ -175,32 +182,38 @@ export default function SearchScreen() {
 
         {searching && <ActivityIndicator style={styles.loader} color={theme.h2} />}
 
-        {!searching && !hasSearched && (
-          <View style={styles.empty}>
-            <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
-              <Feather name="search" size={28} color={theme.h2} />
-            </View>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>
-              Search notes & study files
-            </Text>
-            <Text style={[styles.emptySub, { color: theme.muted }]}>
-              Search checks note titles, content, PDFs, images, and Office files.
-            </Text>
-          </View>
-        )}
-
-        {!searching && hasSearched && results.length === 0 && (
-          <View style={styles.empty}>
-            <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
-              <Feather name="search" size={28} color={theme.h2} />
-            </View>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>
-              No results for "{query.trim()}"
-            </Text>
-            <Text style={[styles.emptySub, { color: theme.muted }]}>
-              Search checks note titles, content, and study file names.
-            </Text>
-          </View>
+        {!searching && (!hasSearched || results.length === 0) && (
+          <KeyboardAvoidingView
+            style={styles.emptyKav}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <ScrollView
+              contentContainerStyle={[
+                styles.empty,
+                {
+                  paddingLeft: Math.max(32, insets.left + 16),
+                  paddingRight: Math.max(32, insets.right + 16),
+                  paddingBottom: Math.max(60, insets.bottom + 24),
+                },
+              ]}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={[styles.emptyIconBox, { backgroundColor: theme.panel3 }]}>
+                <Feather name="search" size={28} color={theme.h2} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                {hasSearched
+                  ? <>No results for &ldquo;{query.trim()}&rdquo;</>
+                  : 'Search notes & study files'}
+              </Text>
+              <Text style={[styles.emptySub, { color: theme.muted }]}>
+                {hasSearched
+                  ? 'Search checks note titles, content, and study file names.'
+                  : 'Search checks note titles, content, PDFs, images, and Office files.'}
+              </Text>
+            </ScrollView>
+          </KeyboardAvoidingView>
         )}
 
         {!searching && hasSearched && results.length > 0 && (
@@ -208,8 +221,12 @@ export default function SearchScreen() {
             data={results}
             keyExtractor={(item) => item.key}
             ListHeaderComponent={
-              <View style={styles.resultsHeader}>
-                <Text style={[styles.resultsLabel, { color: theme.muted }]}>
+              <View style={styles.resultsHeader} accessibilityLiveRegion="polite">
+                <Text
+                  accessibilityRole="header"
+                  accessibilityLiveRegion="polite"
+                  style={[styles.resultsLabel, { color: theme.muted }]}
+                >
                   {results.length} RESULT{results.length === 1 ? '' : 'S'}
                 </Text>
               </View>
@@ -231,11 +248,15 @@ export default function SearchScreen() {
                   ? ` · ${formatFileSize(item.file.sizeBytes)}`
                   : '';
               const loc = item.folderPath ? `Home › ${item.folderPath}` : 'Home';
+              const titleDir = detectTextDirection(item.file.name);
+              const pathDir = item.folderPath ? detectTextDirection(item.folderPath) : 'ltr';
               return (
                 <TouchableOpacity
                   style={[styles.fileRow, { borderBottomColor: theme.border }]}
                   onPress={() => router.push(`/file/${item.file.id}`)}
                   activeOpacity={0.65}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.file.name}
                 >
                   <IconBadge
                     name={meta.icon}
@@ -244,13 +265,27 @@ export default function SearchScreen() {
                   />
                   <View style={styles.fileInfo}>
                     <Text
-                      style={[styles.fileTitle, { color: theme.text }]}
+                      style={[
+                        styles.fileTitle,
+                        {
+                          color: theme.text,
+                          textAlign: titleDir === 'rtl' ? 'right' : 'left',
+                          writingDirection: titleDir,
+                        },
+                      ]}
                       numberOfLines={1}
                     >
                       {item.file.name}
                     </Text>
                     <Text
-                      style={[styles.filePath, { color: theme.h2 }]}
+                      style={[
+                        styles.filePath,
+                        {
+                          color: theme.h2,
+                          textAlign: pathDir === 'rtl' ? 'right' : 'left',
+                          writingDirection: pathDir,
+                        },
+                      ]}
                       numberOfLines={1}
                     >
                       {`${meta.label}${sizeStr} · ${loc}`}
@@ -259,7 +294,14 @@ export default function SearchScreen() {
                 </TouchableOpacity>
               );
             }}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={[
+              styles.list,
+              {
+                paddingLeft: insets.left,
+                paddingRight: insets.right,
+                paddingBottom: Math.max(32, insets.bottom + 16),
+              },
+            ]}
           />
         )}
       </View>
@@ -274,8 +316,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingRight: 16,
-    paddingLeft: 4,
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 4,
@@ -289,12 +329,14 @@ const styles = StyleSheet.create({
   loader: {
     marginTop: 28,
   },
-  empty: {
+  emptyKav: {
     flex: 1,
+  },
+  empty: {
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 32,
-    paddingBottom: 60,
+    paddingTop: 24,
   },
   emptyIconBox: {
     width: 64,

@@ -9,6 +9,11 @@ import {
   isWebIdbUri,
   saveWebFileBlob,
 } from './web-file-storage';
+import {
+  OUTGOING_SHARE_CACHE_DIR,
+  shareFileToTarget,
+  type ShareTarget,
+} from './share-outgoing';
 
 export type ClassifiedFileType =
   | { category: 'note'; format: 'markdown' | 'html'; extension: string }
@@ -33,8 +38,8 @@ const IMAGE_EXTS = new Set([
   '.heif',
 ]);
 const WORD_EXTS = new Set(['.doc', '.docx', '.odt', '.rtf']);
-const PPT_EXTS = new Set(['.ppt', '.pptx', '.odp', '.pps', '.ppsx']);
-const EXCEL_EXTS = new Set(['.xls', '.xlsx', '.ods', '.csv', '.tsv']);
+const PPT_EXTS = new Set(['.ppt', '.pptx', '.pptm', '.odp', '.pps', '.ppsx']);
+const EXCEL_EXTS = new Set(['.xls', '.xlsx', '.xlsm', '.ods', '.csv', '.tsv']);
 const DATA_EXTS = new Set([
   '.json',
   '.xml',
@@ -62,9 +67,13 @@ const DEFAULT_MIME_BY_EXT: Record<string, string> = {
   '.rtf': 'application/rtf',
   '.ppt': 'application/vnd.ms-powerpoint',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.pptm': 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+  '.pps': 'application/vnd.ms-powerpoint',
+  '.ppsx': 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
   '.odp': 'application/vnd.oasis.opendocument.presentation',
   '.xls': 'application/vnd.ms-excel',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
   '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
   '.csv': 'text/csv',
   '.tsv': 'text/tab-separated-values',
@@ -107,7 +116,7 @@ export function getUtf8ByteLength(text: string): number {
 }
 
 export function getFileExtension(name: string): string {
-  const clean = name.split('?')[0].split('#')[0].trim();
+  const clean = name.trim();
   const lastSlash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
   const base = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
   const dotIdx = base.lastIndexOf('.');
@@ -115,14 +124,14 @@ export function getFileExtension(name: string): string {
     const lower = base.toLowerCase();
     return DATA_EXTS.has(lower) ? lower : '';
   }
-  if (dotIdx <= 0) return '';
+  if (dotIdx <= 0 || dotIdx >= base.length - 1) return '';
   return base.slice(dotIdx).toLowerCase();
 }
 
 export function sanitizeStoredFilename(name: string): string {
   const cleaned = name
     .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+    .replace(/[<>:"/\\|?*#%\x00-\x1F]/g, '_')
     .replace(/\s+/g, '_');
   return cleaned.length > 0 ? cleaned.slice(-120) : 'file';
 }
@@ -254,12 +263,20 @@ export function classifyFile(
   if (
     mime === 'application/msword' ||
     mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    mime === 'application/vnd.oasis.opendocument.text'
+    mime === 'application/vnd.oasis.opendocument.text' ||
+    mime === 'application/rtf' ||
+    mime === 'text/rtf'
   ) {
+    const fallbackExt =
+      mime === 'application/rtf' || mime === 'text/rtf'
+        ? '.rtf'
+        : mime === 'application/vnd.oasis.opendocument.text'
+          ? '.odt'
+          : '.docx';
     return {
       category: 'attachment',
       fileKind: 'word',
-      extension: ext || '.docx',
+      extension: ext || fallbackExt,
       mimeType: resolveMimeType(ext, mimeType),
     };
   }
@@ -267,6 +284,10 @@ export function classifyFile(
   if (
     mime === 'application/vnd.ms-powerpoint' ||
     mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+    mime === 'application/vnd.ms-powerpoint.presentation.macroenabled.12' ||
+    mime === 'application/vnd.openxmlformats-officedocument.presentationml.slideshow' ||
+    mime === 'application/vnd.ms-powerpoint.slideshow.macroenabled.12' ||
+    mime === 'application/mspowerpoint' ||
     mime === 'application/vnd.oasis.opendocument.presentation'
   ) {
     return {
@@ -280,6 +301,7 @@ export function classifyFile(
   if (
     mime === 'application/vnd.ms-excel' ||
     mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    mime === 'application/vnd.ms-excel.sheet.macroenabled.12' ||
     mime === 'application/vnd.oasis.opendocument.spreadsheet' ||
     mime === 'text/csv' ||
     mime === 'text/tab-separated-values'
@@ -319,10 +341,13 @@ export function formatFileSize(bytes: number): string {
 }
 
 export function stripFileExtension(fileName: string): string {
-  const clean = fileName.split('?')[0].split('#')[0].trim();
+  const clean = fileName.trim();
   const lastSlash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
   const base = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
   const dotIdx = base.lastIndexOf('.');
+  if (dotIdx === 0) {
+    return DATA_EXTS.has(base.toLowerCase()) ? base : 'Untitled File';
+  }
   if (dotIdx > 0) {
     return base.slice(0, dotIdx).trim() || 'Untitled File';
   }
@@ -364,6 +389,11 @@ function positiveByteSize(value?: number | null): number | undefined {
 export async function persistAttachmentFile(
   params: PersistFileParams,
 ): Promise<PersistedFileInfo> {
+  const preReportedSize = positiveByteSize(params.sizeBytes);
+  if (preReportedSize !== undefined && preReportedSize > MAX_ATTACHMENT_FILE_BYTES) {
+    throw new Error('File is too large to import (maximum 100 MB).');
+  }
+
   const classified = classifyFile(params.fileName, params.mimeType);
   const fileKind: FileKind =
     classified.category === 'attachment' ? classified.fileKind : 'other';
@@ -566,7 +596,10 @@ function cleanupPdfThumbnailCache(localUri: string): void {
  * Deletes a stored attachment file from local device storage or Web IndexedDB,
  * and cleans up any rendered PDF thumbnail cache pages for deleted PDFs.
  */
-export async function deleteStoredFile(localUri: string): Promise<void> {
+export async function deleteStoredFile(
+  localUri: string,
+  fileKind?: FileKind,
+): Promise<void> {
   if (!localUri) return;
   if (Platform.OS === 'web' || isWebIdbUri(localUri)) {
     await deleteWebFileBlob(localUri);
@@ -580,8 +613,54 @@ export async function deleteStoredFile(localUri: string): Promise<void> {
   } catch {
     // Ignore cleanup errors if the file was already removed externally
   }
-  if (localUri.toLowerCase().split('?')[0].endsWith('.pdf')) {
+  if (
+    fileKind === 'pdf' ||
+    localUri.toLowerCase().split('?')[0].endsWith('.pdf')
+  ) {
     cleanupPdfThumbnailCache(localUri);
+  }
+}
+
+/**
+ * Removes orphaned files in `Paths.document/mindbox-files` that are no longer
+ * referenced by any row in the `files` table (e.g. after a crash between DB delete and file delete).
+ */
+export async function reconcileOrphanedStoredFiles(
+  activeUris: Set<string>,
+): Promise<void> {
+  if (Platform.OS === 'web' || !Paths?.document) return;
+  try {
+    const dir = new Directory(Paths.document, 'mindbox-files');
+    if (!dir.exists || typeof dir.list !== 'function') return;
+    const now = Date.now();
+    for (const entry of dir.list()) {
+      if (!('delete' in entry) || !entry.uri) continue;
+      let isActive = activeUris.has(entry.uri);
+      if (!isActive) {
+        try {
+          isActive = activeUris.has(decodeURI(entry.uri));
+        } catch {
+          // Ignore malformed URI
+        }
+      }
+      if (isActive) continue;
+      if ('modificationTime' in entry || 'lastModified' in entry) {
+        const mtime =
+          (entry as { modificationTime?: number; lastModified?: number }).modificationTime ??
+          (entry as { lastModified?: number }).lastModified;
+        if (typeof mtime === 'number' && mtime > 0 && now - mtime < 60_000) {
+          continue;
+        }
+      }
+      try {
+        entry.delete();
+        cleanupPdfThumbnailCache(entry.uri);
+      } catch {
+        // Ignore individual orphan cleanup failures
+      }
+    }
+  } catch {
+    // Ignore orphan reconciliation failures
   }
 }
 
@@ -653,6 +732,7 @@ function sweepStaleDir(dirName: string, maxAgeMs: number): void {
 export async function cleanupStaleCaches(): Promise<void> {
   if (Platform.OS === 'web') return;
   sweepStaleDir('mindbox-share', STALE_CACHE_MAX_AGE_MS);
+  sweepStaleDir(OUTGOING_SHARE_CACHE_DIR, STALE_CACHE_MAX_AGE_MS);
   sweepStaleDir('DocumentPicker', STALE_CACHE_MAX_AGE_MS);
   sweepStaleDir('mindbox-pdf-pages', STALE_PDF_CACHE_MAX_AGE_MS);
 }
@@ -661,12 +741,15 @@ export async function cleanupStaleCaches(): Promise<void> {
  * Reads UTF-8 text from a stored text/CSV/JSON attachment file across Web & Native,
  * enforcing the 10 MB text preview limit.
  */
-export async function readStoredFileText(localUri: string): Promise<string> {
+export async function readStoredFileText(
+  localUri: string,
+  maxBytes: number = MAX_TEXT_FILE_BYTES,
+): Promise<string> {
   if (Platform.OS === 'web' || isWebIdbUri(localUri)) {
     const blob = await getWebFileBlob(localUri);
     if (blob) {
-      if (blob.size > MAX_TEXT_FILE_BYTES) {
-        throw new Error('File is too large to preview (maximum 10 MB).');
+      if (blob.size > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
       }
       return blob.text();
     }
@@ -677,26 +760,122 @@ export async function readStoredFileText(localUri: string): Promise<string> {
       }
       const contentLenHeader = res.headers?.get?.('content-length');
       const contentLen = contentLenHeader ? Number(contentLenHeader) : NaN;
-      if (Number.isFinite(contentLen) && contentLen > MAX_TEXT_FILE_BYTES) {
-        throw new Error('File is too large to preview (maximum 10 MB).');
+      if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
       }
       const text = await res.text();
-      if (getUtf8ByteLength(text) > MAX_TEXT_FILE_BYTES) {
-        throw new Error('File is too large to preview (maximum 10 MB).');
+      if (getUtf8ByteLength(text) > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
       }
       return text;
     }
     throw new Error('Stored file could not be loaded.');
   }
   const file = new File(localUri);
-  if (typeof file.size === 'number' && file.size > MAX_TEXT_FILE_BYTES) {
-    throw new Error('File is too large to preview (maximum 10 MB).');
+  if (typeof file.size === 'number' && file.size > maxBytes) {
+    throw new Error(formatMaxMbError(maxBytes));
   }
   const text = await file.text();
-  if (getUtf8ByteLength(text) > MAX_TEXT_FILE_BYTES) {
-    throw new Error('File is too large to preview (maximum 10 MB).');
+  if (getUtf8ByteLength(text) > maxBytes) {
+    throw new Error(formatMaxMbError(maxBytes));
   }
   return text;
+}
+
+export const DEFAULT_MAX_BINARY_PREVIEW_BYTES = 25 * 1024 * 1024;
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/[^A-Za-z0-9+/=]/g, '');
+  if (typeof atob === 'function') {
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+  const len = clean.length;
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const out = new Uint8Array((len * 3) / 4 - padding);
+  let outIdx = 0;
+  for (let i = 0; i < len; i += 4) {
+    const a = BASE64_CHARS.indexOf(clean[i]);
+    const b = BASE64_CHARS.indexOf(clean[i + 1]);
+    const c = BASE64_CHARS.indexOf(clean[i + 2]);
+    const d = BASE64_CHARS.indexOf(clean[i + 3]);
+    const n = (a << 18) | (b << 12) | ((c < 0 ? 0 : c) << 6) | (d < 0 ? 0 : d);
+    out[outIdx++] = (n >> 16) & 0xff;
+    if (c >= 0 && outIdx < out.length) out[outIdx++] = (n >> 8) & 0xff;
+    if (d >= 0 && outIdx < out.length) out[outIdx++] = n & 0xff;
+  }
+  return out;
+}
+
+function formatMaxMbError(maxBytes: number): string {
+  const mb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+  return `File is too large to preview in-app (maximum ${mb} MB).`;
+}
+
+/**
+ * Reads raw binary bytes from a stored attachment file across Web & Native,
+ * enforcing `maxBytes` (default 25 MB) before loading into memory.
+ */
+export async function readStoredFileBytes(
+  localUri: string,
+  maxBytes: number = DEFAULT_MAX_BINARY_PREVIEW_BYTES,
+): Promise<Uint8Array> {
+  if (Platform.OS === 'web' || isWebIdbUri(localUri)) {
+    const blob = await getWebFileBlob(localUri);
+    if (blob) {
+      if (blob.size > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
+      }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (bytes.byteLength > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
+      }
+      return bytes;
+    }
+    if (typeof fetch === 'function' && !isWebIdbUri(localUri)) {
+      const res = await fetch(localUri);
+      if (!res.ok) {
+        throw new Error(`Unable to read stored file (${res.status}).`);
+      }
+      const contentLenHeader = res.headers?.get?.('content-length');
+      const contentLen = contentLenHeader ? Number(contentLenHeader) : NaN;
+      if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.byteLength > maxBytes) {
+        throw new Error(formatMaxMbError(maxBytes));
+      }
+      return bytes;
+    }
+    throw new Error('Stored file could not be loaded.');
+  }
+
+  const file = new File(localUri);
+  if (typeof file.size === 'number' && file.size > maxBytes) {
+    throw new Error(formatMaxMbError(maxBytes));
+  }
+
+  const fileWithBytes = file as File & { bytes?: () => Promise<Uint8Array> };
+  let bytes: Uint8Array;
+  if (typeof fileWithBytes.bytes === 'function') {
+    bytes = await fileWithBytes.bytes();
+  } else {
+    const { readAsStringAsync } = await import('expo-file-system/legacy');
+    const b64 = await readAsStringAsync(localUri, { encoding: 'base64' });
+    bytes = decodeBase64ToBytes(b64);
+  }
+
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(formatMaxMbError(maxBytes));
+  }
+  return bytes;
 }
 
 /**
@@ -754,19 +933,23 @@ export async function openFileWithExternalApp(file: FolderFile): Promise<void> {
 }
 
 /**
- * Shares a stored attachment file via the native share sheet (or downloads on Web).
+ * Shares a stored attachment file directly to WhatsApp, Telegram, or the native share sheet
+ * (or Web Share / download on Web) with its original display filename intact.
  */
-export async function shareStoredFile(file: FolderFile): Promise<void> {
-  if (Platform.OS === 'web') {
-    await openFileWithExternalApp(file);
-    return;
-  }
-  const canShare = await Sharing.isAvailableAsync();
-  if (!canShare) {
-    throw new Error('Sharing is not available on this device.');
-  }
-  await Sharing.shareAsync(file.localUri, {
-    mimeType: file.mimeType || undefined,
-    dialogTitle: file.name,
+export async function shareStoredFile(
+  file: FolderFile,
+  target?: ShareTarget | null,
+): Promise<void> {
+  const ext = file.extension || '';
+  const displayName =
+    ext && !file.name.toLowerCase().endsWith(ext.toLowerCase())
+      ? `${file.name}${ext}`
+      : file.name;
+
+  await shareFileToTarget({
+    localUri: file.localUri,
+    filename: displayName,
+    mimeType: file.mimeType || 'application/octet-stream',
+    target,
   });
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, View, StyleSheet } from 'react-native';
 import { useTheme } from '../theme';
 
@@ -11,7 +11,7 @@ export function ProgressBar({ progress, visible = true }: ProgressBarProps) {
   const theme = useTheme();
   const safeProgress = Number.isFinite(progress) ? progress : 0;
   const clamped = Math.max(0, Math.min(1, safeProgress));
-  const anim = useRef(new Animated.Value(clamped)).current;
+  const [anim] = useState(() => new Animated.Value(clamped));
 
   useEffect(() => {
     Animated.timing(anim, {

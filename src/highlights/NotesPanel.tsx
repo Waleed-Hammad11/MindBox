@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  I18nManager,
   Modal,
   View,
   Text,
@@ -14,6 +15,7 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Highlight, HighlightColor } from '../data/types';
 import { useTheme } from '../theme';
+import { detectTextDirection } from '../editor/direction';
 import type { MatchedHighlight } from './matcher';
 import { FormattedComment } from './FormattedComment';
 
@@ -32,6 +34,7 @@ interface NotesPanelProps {
   onOpenEditor: (highlight: Highlight) => void;
   onDelete: (highlightId: string) => void;
   onCopyAllNotes: () => void;
+  onShareAllNotes?: () => void;
   onClose: () => void;
   unsupportedInOriginal?: boolean;
   onSwitchToReading?: () => void;
@@ -46,6 +49,7 @@ export function NotesPanel({
   onOpenEditor,
   onDelete,
   onCopyAllNotes,
+  onShareAllNotes,
   onClose,
   unsupportedInOriginal = false,
   onSwitchToReading,
@@ -53,15 +57,21 @@ export function NotesPanel({
 }: NotesPanelProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
   const [rendered, setRendered] = useState(visible);
   const [localFeedback, setLocalFeedback] = useState<string | null>(null);
-  const slideAnim = useRef(new Animated.Value(0)).current;
-  const renderedRef = useRef(visible);
+  const [slideAnim] = useState(() => new Animated.Value(0));
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const drawerWidth = Math.max(260, Math.min(360, Math.round(screenWidth * 0.86)));
+  if (visible && !rendered) {
+    setRendered(true);
+  }
+
+  const isLandscape = screenWidth > screenHeight;
+  const drawerWidth = isLandscape
+    ? Math.max(280, Math.min(400, Math.round(screenWidth * 0.48)))
+    : Math.max(260, Math.min(360, Math.round(screenWidth * 0.86)));
 
   useEffect(() => {
     return () => {
@@ -71,8 +81,6 @@ export function NotesPanel({
 
   useEffect(() => {
     if (visible) {
-      renderedRef.current = true;
-      setRendered(true);
       slideAnim.setValue(0);
       Animated.timing(slideAnim, {
         toValue: 1,
@@ -80,7 +88,7 @@ export function NotesPanel({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
-    } else if (renderedRef.current) {
+    } else if (rendered) {
       Animated.timing(slideAnim, {
         toValue: 0,
         duration: 190,
@@ -88,13 +96,12 @@ export function NotesPanel({
         useNativeDriver: true,
       }).start(({ finished }) => {
         if (finished) {
-          renderedRef.current = false;
           setRendered(false);
           setLocalFeedback(null);
         }
       });
     }
-  }, [visible, slideAnim]);
+  }, [visible, rendered, slideAnim]);
 
   const handleCopyAll = () => {
     onCopyAllNotes();
@@ -107,9 +114,10 @@ export function NotesPanel({
 
   const activeFeedback = feedbackText !== undefined ? feedbackText : localFeedback;
 
+  const hiddenOffset = I18nManager.isRTL ? -drawerWidth : drawerWidth;
   const translateX = slideAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [drawerWidth, 0],
+    outputRange: [hiddenOffset, 0],
   });
 
   return (
@@ -140,6 +148,7 @@ export function NotesPanel({
               borderColor: theme.border,
               paddingTop: Math.max(14, insets.top),
               paddingBottom: Math.max(14, insets.bottom),
+              paddingEnd: insets.right,
               transform: [{ translateX }],
             },
           ]}
@@ -149,6 +158,16 @@ export function NotesPanel({
               Notes ({items.length})
             </Text>
             <View style={styles.headerActions}>
+              {items.length > 0 && onShareAllNotes ? (
+                <TouchableOpacity
+                  style={styles.copyAllBtn}
+                  onPress={onShareAllNotes}
+                  accessibilityRole="button"
+                  accessibilityLabel="Share all highlights"
+                >
+                  <Feather name="share-2" size={16} color={theme.text} />
+                </TouchableOpacity>
+              ) : null}
               {items.length > 0 ? (
                 <TouchableOpacity
                   style={styles.copyAllBtn}
@@ -240,6 +259,7 @@ export function NotesPanel({
                 const { highlight, found } = item;
                 const barColor = COLOR_BAR[highlight.color];
                 const bgTint = theme.highlight[highlight.color];
+                const quoteDir = detectTextDirection(highlight.exact);
 
                 return (
                   <View
@@ -263,7 +283,16 @@ export function NotesPanel({
                       accessibilityRole="button"
                       accessibilityLabel={`Jump to highlight: ${highlight.exact}`}
                     >
-                      <Text style={[styles.quoteText, { color: theme.text }]}>
+                      <Text
+                        style={[
+                          styles.quoteText,
+                          {
+                            color: theme.text,
+                            textAlign: quoteDir === 'rtl' ? 'right' : 'left',
+                            writingDirection: quoteDir,
+                          },
+                        ]}
+                      >
                         {highlight.exact}
                       </Text>
                     </TouchableOpacity>

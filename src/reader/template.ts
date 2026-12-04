@@ -44,6 +44,8 @@ export type HtmlSegmentKind =
   | 'doctype'
   | 'script'
   | 'style'
+  | 'textarea'
+  | 'title'
   | 'tag';
 
 export interface HtmlTopLevelSegment {
@@ -96,14 +98,70 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  laquo: '«',
+  raquo: '»',
+  bull: '•',
+  middot: '·',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  times: '×',
+  divide: '÷',
+  plusmn: '±',
+  deg: '°',
+  euro: '€',
+  pound: '£',
+  yen: '¥',
+  cent: '¢',
+};
+
 function decodeBasicEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
+  if (!text.includes('&')) return text;
+  return text.replace(
+    /&(?:#(\d+)|#x([0-9a-f]+)|([a-z][a-z0-9]*));/gi,
+    (full, dec: string | undefined, hex: string | undefined, named: string | undefined) => {
+      if (dec !== undefined) {
+        const cp = parseInt(dec, 10);
+        if (cp > 0 && cp <= 0x10ffff) {
+          try {
+            return String.fromCodePoint(cp);
+          } catch {
+            return full;
+          }
+        }
+        return full;
+      }
+      if (hex !== undefined) {
+        const cp = parseInt(hex, 16);
+        if (cp > 0 && cp <= 0x10ffff) {
+          try {
+            return String.fromCodePoint(cp);
+          } catch {
+            return full;
+          }
+        }
+        return full;
+      }
+      if (named !== undefined) {
+        return NAMED_HTML_ENTITIES[named.toLowerCase()] ?? full;
+      }
+      return full;
+    },
+  );
 }
 
 function isAsciiAlpha(code: number): boolean {
@@ -136,15 +194,14 @@ function findHtmlTagEnd(html: string, start: number): number {
   return html.length - 1;
 }
 
+type RawTextTagName = 'script' | 'style' | 'textarea' | 'title';
+
 function findRawTextCloseTag(
   html: string,
   from: number,
-  tagName: 'script' | 'style',
+  tagName: RawTextTagName,
 ): { closeTagStart: number; closeTagEnd: number } | null {
-  const closeRe =
-    tagName === 'script'
-      ? /<\/script(?=[\s/>])/gi
-      : /<\/style(?=[\s/>])/gi;
+  const closeRe = new RegExp(`</${tagName}(?=[\\s/>])`, 'gi');
   closeRe.lastIndex = from;
   const match = closeRe.exec(html);
   if (!match) return null;
@@ -237,7 +294,13 @@ export function scanHtmlTopLevel(html: string): HtmlTopLevelSegment[] {
 
     flushText(lt);
 
-    if (!isClosing && (tagName === 'script' || tagName === 'style')) {
+    if (
+      !isClosing &&
+      (tagName === 'script' ||
+        tagName === 'style' ||
+        tagName === 'textarea' ||
+        tagName === 'title')
+    ) {
       if (selfClosing) {
         segments.push({
           kind: tagName,
@@ -347,13 +410,50 @@ function getHtmlAttribute(rawTag: string, attrName: string): string | null {
 }
 
 function isRemoteLoaderUrl(url: string): boolean {
-  const trimmed = url.trim().toLowerCase();
-  return (
-    trimmed.startsWith('https:') ||
-    trimmed.startsWith('http:') ||
-    trimmed.startsWith('//') ||
-    trimmed.startsWith('javascript:')
+  const normalized = url.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  if (!normalized || normalized.startsWith('#')) return false;
+  if (normalized.startsWith('data:') || normalized.startsWith('blob:')) {
+    return false;
+  }
+  if (normalized.startsWith('//')) return true;
+  return /^[a-z][a-z0-9+.-]*:/i.test(normalized);
+}
+
+function hasRemoteSrcset(srcset: string): boolean {
+  const candidates = srcset.split(',');
+  for (const candidate of candidates) {
+    const token = candidate.trim().split(/\s+/)[0] ?? '';
+    if (token && isRemoteLoaderUrl(token)) return true;
+  }
+  return false;
+}
+
+function removeHtmlAttribute(rawTag: string, attrName: string): string {
+  const re = new RegExp(
+    `\\s+${attrName}(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'>]+))?`,
+    'gi',
   );
+  return rawTag.replace(re, '');
+}
+
+function findMatchingCloseSegmentIndex(
+  segments: HtmlTopLevelSegment[],
+  openIndex: number,
+  tagName: string,
+): number {
+  let depth = 1;
+  for (let j = openIndex + 1; j < segments.length; j++) {
+    const inner = segments[j];
+    if (inner.kind === 'tag' && inner.tagName === tagName) {
+      if (inner.isClosing) {
+        depth--;
+        if (depth === 0) return j;
+      } else if (!inner.selfClosing) {
+        depth++;
+      }
+    }
+  }
+  return -1;
 }
 
 function isMindboxBridgeScript(seg: HtmlTopLevelSegment): boolean {
@@ -383,7 +483,9 @@ function stripSegments(
       seg.kind === 'text' ||
       seg.kind === 'comment' ||
       seg.kind === 'doctype' ||
-      seg.kind === 'style'
+      seg.kind === 'style' ||
+      seg.kind === 'textarea' ||
+      seg.kind === 'title'
     ) {
       parts.push(seg.raw);
       continue;
@@ -406,11 +508,15 @@ function stripSegments(
     }
 
     if (seg.kind === 'tag' && !seg.isClosing) {
+      if (seg.tagName === 'base') {
+        continue;
+      }
       if (seg.tagName === 'meta') {
         const httpEquiv = getHtmlAttribute(seg.raw, 'http-equiv');
+        const equivLower = httpEquiv ? httpEquiv.trim().toLowerCase() : '';
         if (
-          httpEquiv &&
-          httpEquiv.trim().toLowerCase() === 'content-security-policy'
+          equivLower === 'content-security-policy' ||
+          equivLower === 'refresh'
         ) {
           continue;
         }
@@ -424,26 +530,67 @@ function stripSegments(
         if (src !== null && isRemoteLoaderUrl(src)) {
           continue;
         }
+        const srcset = getHtmlAttribute(seg.raw, 'srcset');
+        if (srcset !== null && hasRemoteSrcset(srcset)) {
+          if (src === null) continue;
+          parts.push(removeHtmlAttribute(seg.raw, 'srcset'));
+          continue;
+        }
+      } else if (seg.tagName === 'source' || seg.tagName === 'track') {
+        const src = getHtmlAttribute(seg.raw, 'src');
+        const srcset = getHtmlAttribute(seg.raw, 'srcset');
+        if (
+          (src !== null && isRemoteLoaderUrl(src)) ||
+          (srcset !== null && hasRemoteSrcset(srcset))
+        ) {
+          continue;
+        }
+      } else if (seg.tagName === 'video' || seg.tagName === 'audio') {
+        let nextTag = seg.raw;
+        const src = getHtmlAttribute(nextTag, 'src');
+        if (src !== null && isRemoteLoaderUrl(src)) {
+          nextTag = removeHtmlAttribute(nextTag, 'src');
+        }
+        const poster =
+          seg.tagName === 'video' ? getHtmlAttribute(nextTag, 'poster') : null;
+        if (poster !== null && isRemoteLoaderUrl(poster)) {
+          nextTag = removeHtmlAttribute(nextTag, 'poster');
+        }
+        parts.push(nextTag);
+        continue;
+      } else if (seg.tagName === 'embed') {
+        const src = getHtmlAttribute(seg.raw, 'src');
+        if (src !== null && isRemoteLoaderUrl(src)) {
+          continue;
+        }
+      } else if (seg.tagName === 'object') {
+        const data = getHtmlAttribute(seg.raw, 'data');
+        const archive = getHtmlAttribute(seg.raw, 'archive');
+        const codebase = getHtmlAttribute(seg.raw, 'codebase');
+        if (
+          (data !== null && isRemoteLoaderUrl(data)) ||
+          (archive !== null && isRemoteLoaderUrl(archive)) ||
+          (codebase !== null && isRemoteLoaderUrl(codebase))
+        ) {
+          if (!seg.selfClosing) {
+            const closeIndex = findMatchingCloseSegmentIndex(
+              segments,
+              i,
+              'object',
+            );
+            if (closeIndex !== -1) i = closeIndex;
+          }
+          continue;
+        }
       } else if (seg.tagName === 'iframe') {
         const src = getHtmlAttribute(seg.raw, 'src');
         if (src !== null && isRemoteLoaderUrl(src)) {
           if (!seg.selfClosing) {
-            let depth = 1;
-            let closeIndex = -1;
-            for (let j = i + 1; j < segments.length; j++) {
-              const inner = segments[j];
-              if (inner.kind === 'tag' && inner.tagName === 'iframe') {
-                if (inner.isClosing) {
-                  depth--;
-                  if (depth === 0) {
-                    closeIndex = j;
-                    break;
-                  }
-                } else if (!inner.selfClosing) {
-                  depth++;
-                }
-              }
-            }
+            const closeIndex = findMatchingCloseSegmentIndex(
+              segments,
+              i,
+              'iframe',
+            );
             if (closeIndex !== -1) {
               i = closeIndex;
             }
@@ -507,10 +654,20 @@ ${buildCollectHeadingsScript('h1, h2, h3')}
     while (t && t.tagName !== 'A') t = t.parentElement;
     if (!t) return;
     var href = t.getAttribute('href');
-    if (!href || href.charAt(0) === '#') return;
-    if (/^https?:/i.test(href) || /^mailto:/i.test(href)) {
-      e.preventDefault();
-      postToApp({ type: 'LINK_TAPPED', url: href });
+    if (!href) return;
+    var trimmed = href.trim();
+    if (trimmed.charAt(0) === '#') {
+      var targetEl = document.getElementById(trimmed.slice(1));
+      if (targetEl) {
+        e.preventDefault();
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+    e.preventDefault();
+    var compact = trimmed.replace(/[\\u0000-\\u0020]+/g, '');
+    if (/^https?:/i.test(compact) || /^mailto:/i.test(compact)) {
+      postToApp({ type: 'LINK_TAPPED', url: trimmed });
     }
   });
   window.__mindboxReceiveMessage = function (msg) {
@@ -548,8 +705,13 @@ ${buildCollectHeadingsScript('h1, h2, h3')}
     emitProgress(true);
     postToApp({ type: 'READY' });
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      setTimeout(init, 0);
+    });
+  } else {
+    setTimeout(init, 0);
+  }
 })();
 </script>`;
 }
@@ -685,6 +847,28 @@ function extractInteractiveTocFromSegments(
   return headings;
 }
 
+function closeTrailingUnclosedSegment(
+  source: string,
+  segments: HtmlTopLevelSegment[],
+): string {
+  if (segments.length === 0) return source;
+  const last = segments[segments.length - 1];
+  if (
+    (last.kind === 'script' ||
+      last.kind === 'style' ||
+      last.kind === 'textarea' ||
+      last.kind === 'title') &&
+    !last.selfClosing &&
+    last.closeTagStart === last.end
+  ) {
+    return `${source}</${last.tagName}>`;
+  }
+  if (last.kind === 'comment' && !last.raw.endsWith('-->')) {
+    return `${source}-->`;
+  }
+  return source;
+}
+
 function buildInteractiveDocumentInternal(
   note: Pick<Note, 'title' | 'content'>,
   options: Pick<
@@ -693,13 +877,16 @@ function buildInteractiveDocumentInternal(
   > = {},
 ): { html: string; segments: HtmlTopLevelSegment[] } {
   const cspMeta =
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; font-src data:;" />';
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; font-src data:;" />';
   const viewportMeta =
     '<meta name="viewport" content="width=device-width, initial-scale=1.0" />';
 
   const rawSegments = scanHtmlTopLevel(note.content || '');
-  const stripped = stripSegments(rawSegments, { stripMindboxBridge: true });
-  const segments = scanHtmlTopLevel(stripped);
+  const strippedRaw = stripSegments(rawSegments, { stripMindboxBridge: true });
+  const initialSegments = scanHtmlTopLevel(strippedRaw);
+  const stripped = closeTrailingUnclosedSegment(strippedRaw, initialSegments);
+  const segments =
+    stripped === strippedRaw ? initialSegments : scanHtmlTopLevel(stripped);
 
   const bridge =
     options.includeScript === false
@@ -711,6 +898,8 @@ function buildInteractiveDocumentInternal(
 
   let firstHtmlOpen: HtmlTopLevelSegment | null = null;
   let firstHeadOpen: HtmlTopLevelSegment | null = null;
+  let lastHeadClose: HtmlTopLevelSegment | null = null;
+  let firstBodyOpen: HtmlTopLevelSegment | null = null;
   let hasViewportMeta = false;
   let lastBodyClose: HtmlTopLevelSegment | null = null;
   let lastHtmlClose: HtmlTopLevelSegment | null = null;
@@ -720,15 +909,17 @@ function buildInteractiveDocumentInternal(
     if (seg.tagName === 'html') {
       if (!seg.isClosing && !firstHtmlOpen) firstHtmlOpen = seg;
       if (seg.isClosing) lastHtmlClose = seg;
-    } else if (seg.tagName === 'head' && !seg.isClosing && !firstHeadOpen) {
-      firstHeadOpen = seg;
+    } else if (seg.tagName === 'head') {
+      if (!seg.isClosing && !firstHeadOpen) firstHeadOpen = seg;
+      if (seg.isClosing) lastHeadClose = seg;
     } else if (seg.tagName === 'meta' && !seg.isClosing) {
       const metaName = getHtmlAttribute(seg.raw, 'name');
       if (metaName && metaName.trim().toLowerCase() === 'viewport') {
         hasViewportMeta = true;
       }
-    } else if (seg.tagName === 'body' && seg.isClosing) {
-      lastBodyClose = seg;
+    } else if (seg.tagName === 'body') {
+      if (!seg.isClosing && !firstBodyOpen) firstBodyOpen = seg;
+      if (seg.isClosing) lastBodyClose = seg;
     }
   }
 
@@ -736,7 +927,7 @@ function buildInteractiveDocumentInternal(
     ? cspMeta
     : `${viewportMeta}\n  ${cspMeta}`;
 
-  if (firstHtmlOpen) {
+  if (firstHtmlOpen || firstHeadOpen || firstBodyOpen) {
     const edits: TextEdit[] = [];
 
     if (firstHeadOpen) {
@@ -753,11 +944,17 @@ function buildInteractiveDocumentInternal(
           insert: `\n  ${headInjection}`,
         });
       }
-    } else {
+    } else if (firstHtmlOpen) {
       edits.push({
         pos: firstHtmlOpen.end,
         deleteLen: 0,
         insert: `\n<head>\n  <meta charset="utf-8" />\n  ${headInjection}\n</head>`,
+      });
+    } else if (firstBodyOpen) {
+      edits.push({
+        pos: firstBodyOpen.start,
+        deleteLen: 0,
+        insert: `<head>\n  <meta charset="utf-8" />\n  ${headInjection}\n</head>\n`,
       });
     }
 
@@ -783,7 +980,21 @@ function buildInteractiveDocumentInternal(
       }
     }
 
-    return { html: applyTextEdits(stripped, edits), segments };
+    let assembled = applyTextEdits(stripped, edits);
+    if (!firstHtmlOpen) {
+      if (!firstBodyOpen && lastHeadClose) {
+        const headCloseTagEnd = assembled.indexOf('</head>');
+        if (headCloseTagEnd !== -1) {
+          const splitAt = headCloseTagEnd + '</head>'.length;
+          const before = assembled.slice(0, splitAt);
+          const after = assembled.slice(splitAt);
+          assembled = `${before}\n<body>${after}\n</body>`;
+        }
+      }
+      assembled = `<!DOCTYPE html>\n<html>\n${assembled}\n</html>`;
+    }
+
+    return { html: assembled, segments };
   }
 
   const html = `<!DOCTYPE html>
@@ -844,7 +1055,9 @@ function applyExplicitDirectionToBodyHtml(
       seg.tagName &&
       DIRECTION_BLOCK_TAGS.has(seg.tagName)
     ) {
-      parts.push(seg.raw.replace(/\bdir=["']auto["']/i, `dir="${direction}"`));
+      parts.push(
+        seg.raw.replace(/(^|\s)dir=["']auto["']/i, `$1dir="${direction}"`),
+      );
     } else {
       parts.push(seg.raw);
     }
@@ -964,7 +1177,7 @@ export function prepareRenderedNoteHtml(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
   <style>
     :root {
       color-scheme: ${theme.isDark ? 'dark' : 'light'};
@@ -990,6 +1203,8 @@ ${rootVarsCss}
       max-width: 72ch;
       margin: 0 auto;
       padding: 16px 18px 92px;
+      padding-left: max(18px, env(safe-area-inset-left));
+      padding-right: max(18px, env(safe-area-inset-right));
     }
     .doc-header {
       margin-bottom: 16px;
@@ -1213,7 +1428,7 @@ ${rootVarsCss}
     #mindbox-hover-card {
       position: fixed;
       z-index: 9999;
-      max-width: 290px;
+      max-width: min(280px, calc(100vw - 16px));
       background: var(--popover);
       color: var(--text);
       border: 1px solid var(--border-strong);

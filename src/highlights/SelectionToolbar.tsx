@@ -1,15 +1,15 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, View, TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { HighlightColor } from '../data/types';
 import { useTheme } from '../theme';
 
-export const HIGHLIGHT_SWATCHES: Array<{
+export const HIGHLIGHT_SWATCHES: {
   color: HighlightColor;
   hex: string;
   label: string;
-}> = [
+}[] = [
   { color: 'yellow', hex: '#ffd600', label: 'Yellow' },
   { color: 'green', hex: '#50c878', label: 'Green' },
   { color: 'blue', hex: '#50a0ff', label: 'Blue' },
@@ -21,6 +21,7 @@ interface SelectionToolbarProps {
   onPickColor: (color: HighlightColor) => void;
   onComment: () => void;
   onCopySelectionMd: () => void;
+  onShareSelection?: () => void;
   onDismiss: () => void;
 }
 
@@ -29,11 +30,12 @@ export function SelectionToolbar({
   onPickColor,
   onComment,
   onCopySelectionMd,
+  onShareSelection,
   onDismiss,
 }: SelectionToolbarProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const anim = useRef(new Animated.Value(0)).current;
+  const [anim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     if (visible) {
@@ -109,6 +111,17 @@ export function SelectionToolbar({
         >
           <Text style={[styles.copyLabel, { color: theme.accent }]}>Copy</Text>
         </TouchableOpacity>
+
+        {onShareSelection ? (
+          <TouchableOpacity
+            style={styles.actionHit}
+            onPress={onShareSelection}
+            accessibilityRole="button"
+            accessibilityLabel="Share selected text"
+          >
+            <Feather name="share-2" size={17} color={theme.text} />
+          </TouchableOpacity>
+        ) : null}
 
         <TouchableOpacity
           style={styles.actionHit}

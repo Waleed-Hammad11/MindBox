@@ -8,7 +8,20 @@ on:
       - 'docs/**'
       - 'screenshots/**'
       - '*.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - 'screenshots/**'
+      - '*.md'
   workflow_dispatch:
+    inputs:
+      force_same_version_code:
+        description: 'Allow rebuilding without bumping versionCode above latest-apk'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha256: ${{ steps.verify.outputs.sha256 }}
+      app_version: ${{ steps.meta.outputs.app_version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
 
     steps:
       - name: Checkout repository
@@ -32,6 +47,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Read app metadata
+        id: meta
+        shell: bash
+        run: |
+          app_version=$(node -e "const c=require('./app.json'); process.stdout.write(String(c.expo.version));")
+          version_code=$(node -e "const c=require('./app.json'); process.stdout.write(String(c.expo.android.versionCode));")
+          echo "Detected MindBox v${app_version} (versionCode=${version_code})"
+          echo "app_version=${app_version}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${version_code}" >> "$GITHUB_OUTPUT"
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -45,30 +70,77 @@ jobs:
           ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1 >> "$GITHUB_PATH"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
+      - name: Preflight signing secrets & versionCode check
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FORCE_SAME_VC: ${{ inputs.force_same_version_code || false }}
+        run: |
+          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64 repository secret}" "${KEYSTORE_PASSWORD:?Missing KEYSTORE_PASSWORD repository secret}"
+          new_vc="${{ steps.meta.outputs.version_code }}"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' || true)
+          if grep -Fxq latest-apk <<< "$tags"; then
+            mkdir -p "$RUNNER_TEMP/prev-check"
+            if gh release download latest-apk --repo "$GITHUB_REPOSITORY" --pattern MindBox.apk --dir "$RUNNER_TEMP/prev-check" --clobber; then
+              build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+              prev_vc=$("$build_tools/aapt2" dump badging "$RUNNER_TEMP/prev-check/MindBox.apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1 | tr -d '[:space:]')
+              echo "Preflight versionCode check: new=$new_vc prev=$prev_vc force=$FORCE_SAME_VC"
+              if [ "$FORCE_SAME_VC" = "true" ]; then
+                if [ -n "$prev_vc" ] && [ "$new_vc" -lt "$prev_vc" ]; then
+                  echo "::error::APK versionCode ($new_vc) cannot be older than published release ($prev_vc)!"
+                  exit 1
+                fi
+              else
+                if [ -n "$prev_vc" ] && [ "$new_vc" -le "$prev_vc" ]; then
+                  echo "::error::APK versionCode ($new_vc) must be strictly greater than published release ($prev_vc)! Bump android.versionCode in app.json."
+                  exit 1
+                fi
+              fi
+            fi
+          fi
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Run typecheck and unit tests
+      - name: Run lint, typecheck, tests, and web export check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
-          npx tsc --noEmit
-          npx jest --ci
+          npm run lint -- --max-warnings=0
+          npm run typecheck
+          npx jest --ci --coverage --maxWorkers=2
+          npx expo export --platform web --output-dir /tmp/mindbox-web-check
+          rm -rf /tmp/mindbox-web-check coverage
 
       - name: Generate Android project
-        run: npx expo prebuild --platform android --non-interactive
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --clean --non-interactive
 
       - name: Build release APK (ARM64 + ARMv7)
+        if: github.event_name != 'pull_request'
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon
 
+      - name: Verify Android Kotlin compilation on PR
+        if: github.event_name == 'pull_request'
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew compileReleaseKotlin -PreactNativeArchitectures=arm64-v8a --no-daemon
+
       - name: Align and sign APK with Release Keystore (v1 + v2 + v3)
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEYSTORE_PASSWORD:?Missing KEYSTORE_PASSWORD}"
           umask 077
           keystore="$RUNNER_TEMP/mindbox-release.jks"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
@@ -89,6 +161,7 @@ jobs:
             "$RUNNER_TEMP/MindBox-aligned.apk"
 
       - name: Verify signed APK and calculate SHA256
+        if: github.event_name != 'pull_request'
         id: verify
         shell: bash
         run: |
@@ -101,6 +174,7 @@ jobs:
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK workflow artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: MindBox-Android-APK
@@ -110,6 +184,7 @@ jobs:
 
   install-and-release:
     needs: build-apk
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,20 +199,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA256: ${{ needs.build-apk.outputs.sha256 }}
+          FORCE_SAME_VC: ${{ inputs.force_same_version_code || false }}
         run: |
           echo "$EXPECTED_SHA256  MindBox.apk" | sha256sum --check
-          sudo chown "$(id -un)" /dev/kvm
-          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if [ -e /dev/kvm ]; then
+            sudo chown "$(id -un)" /dev/kvm || true
+          fi
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' || true)
           if grep -Fxq latest-apk <<< "$tags"; then
-            gh release download latest-apk --repo "$GITHUB_REPOSITORY" --pattern MindBox.apk --dir "$RUNNER_TEMP/previous"
+            mkdir -p "$RUNNER_TEMP/previous"
+            gh release download latest-apk --repo "$GITHUB_REPOSITORY" --pattern MindBox.apk --dir "$RUNNER_TEMP/previous" --clobber
             echo "PREVIOUS_APK=$RUNNER_TEMP/previous/MindBox.apk" >> "$GITHUB_ENV"
 
             build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-            new_vc=$("$build_tools/aapt2" dump badging MindBox.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
-            prev_vc=$("$build_tools/aapt2" dump badging "$RUNNER_TEMP/previous/MindBox.apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            new_vc=$("$build_tools/aapt2" dump badging MindBox.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1 | tr -d '[:space:]')
+            prev_vc=$("$build_tools/aapt2" dump badging "$RUNNER_TEMP/previous/MindBox.apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1 | tr -d '[:space:]')
             echo "versionCode check: new=$new_vc prev=$prev_vc"
-            if [ -n "$prev_vc" ] && [ "$new_vc" -lt "$prev_vc" ]; then
-              echo "::error::APK versionCode ($new_vc) is older than published release ($prev_vc)!"
+            if [ "$FORCE_SAME_VC" != "true" ] && [ -n "$prev_vc" ] && [ -n "$new_vc" ] && [ "$new_vc" -le "$prev_vc" ]; then
+              echo "::error::APK versionCode ($new_vc) must be strictly greater than published release ($prev_vc)!"
               exit 1
             fi
 
@@ -151,7 +230,7 @@ jobs:
             fi
           fi
 
-      - name: Test clean install and update on Android 15
+      - name: Test clean install, upgrade, and runtime launch on Android 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
@@ -163,6 +242,17 @@ jobs:
             adb uninstall com.mindbox.app
             adb install --no-incremental "${PREVIOUS_APK:-MindBox.apk}"
             adb install --no-incremental -r MindBox.apk
+            adb logcat -c
+            adb shell am start -W -n com.mindbox.app/.MainActivity
+            sleep 5
+            app_pid=$(adb shell pidof com.mindbox.app | tr -d '\r\n ')
+            echo "MindBox PID on Android 15: $app_pid"
+            test -n "$app_pid"
+            if adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime.*com\.mindbox\.app"; then
+              echo "::error::Runtime crash detected after launching MindBox on Android 15!"
+              adb logcat -d -t 100
+              exit 1
+            fi
 
       - name: Test 32-bit ARM install and update on Android 11
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -178,17 +268,47 @@ jobs:
             adb install --no-incremental -r --abi armeabi-v7a MindBox.apk
             adb shell dumpsys package com.mindbox.app | grep -F 'primaryCpuAbi=armeabi-v7a'
 
-      - name: Publish APK to GitHub Releases
+      - name: Stage versioned APK and sync rolling tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp MindBox.apk "MindBox-v${{ needs.build-apk.outputs.app_version }}.apk"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/latest-apk" >/dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-apk" -X PATCH -f "sha=${{ github.sha }}" -F force=true
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST -f "ref=refs/tags/latest-apk" -f "sha=${{ github.sha }}"
+          fi
+
+      - name: Update rolling latest-apk GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: MindBox Latest Android APK
+          target_commitish: ${{ github.sha }}
+          name: "MindBox Latest Android APK (v${{ needs.build-apk.outputs.app_version }})"
           body: |
-            Signed Android APK build (`v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) from `${{ github.ref_name }}` (${{ github.sha }}).
+            Signed Android APK build (`v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) — **v${{ needs.build-apk.outputs.app_version }}** (`versionCode: ${{ needs.build-apk.outputs.version_code }}`) from `${{ github.ref_name }}` (`${{ github.sha }}`).
 
             **SHA256:** `${{ needs.build-apk.outputs.sha256 }}`
 
             **Install:** [Download MindBox.apk](${{ github.server_url }}/${{ github.repository }}/releases/download/latest-apk/MindBox.apk?sha256=${{ needs.build-apk.outputs.sha256 }}), enable "Install unknown apps" for your browser/file manager, then open the APK.
           files: MindBox.apk
+          make_latest: false
+          fail_on_unmatched_files: true
+
+      - name: Publish versioned GitHub Release (v${{ needs.build-apk.outputs.app_version }})
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "v${{ needs.build-apk.outputs.app_version }}"
+          target_commitish: ${{ github.sha }}
+          name: "MindBox v${{ needs.build-apk.outputs.app_version }}"
+          generate_release_notes: true
+          body: |
+            Signed Android APK **v${{ needs.build-apk.outputs.app_version }}** (`versionCode: ${{ needs.build-apk.outputs.version_code }}`, `v1+v2+v3`, `arm64-v8a` + `armeabi-v7a`) built from `${{ github.ref_name }}` (`${{ github.sha }}`) and verified on Android 15 & Android 11 emulators.
+
+            **SHA256 (`MindBox.apk`):** `${{ needs.build-apk.outputs.sha256 }}`
+          files: |
+            MindBox-v${{ needs.build-apk.outputs.app_version }}.apk
+            MindBox.apk
           make_latest: true
           fail_on_unmatched_files: true

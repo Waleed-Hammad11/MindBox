@@ -18,7 +18,7 @@ const { JSDOM } = require('jsdom') as {
   ) => { window: Window & typeof globalThis };
 };
 
-const openWindows: Array<Window & typeof globalThis> = [];
+const openWindows: (Window & typeof globalThis)[] = [];
 
 afterEach(() => {
   while (openWindows.length > 0) {
@@ -35,7 +35,7 @@ async function runDocumentInJsdom(
   html: string,
   onBeforeParse?: (win: Window & typeof globalThis) => void,
 ) {
-  const messages: Array<Record<string, unknown>> = [];
+  const messages: Record<string, unknown>[] = [];
   const dom = new JSDOM(html, {
     runScripts: 'dangerously',
     beforeParse(win) {
@@ -211,7 +211,7 @@ describe('HTML top-level scanner, interactive viewer & bridge isolation', () => 
 
     const { messages } = await runDocumentInJsdom(prepared.html);
     const tocMsg = messages.find((m) => m.type === 'TOC') as
-      | { headings: Array<{ id: string; level: number; text: string }> }
+      | { headings: { id: string; level: number; text: string }[] }
       | undefined;
     expect(tocMsg?.headings).toEqual(prepared.headings);
   });
@@ -257,6 +257,8 @@ describe('Theme CSS vars, Safe Reader typography & explicit direction', () => {
     expect(prepared.html).toContain('line-height: 1.68;');
     expect(prepared.html).toContain('line-height: 1.82;');
     expect(prepared.html).toContain('padding: 16px 18px 92px;');
+    expect(prepared.html).toContain('env(safe-area-inset-left)');
+    expect(prepared.html).toContain('env(safe-area-inset-right)');
     expect(prepared.html).toContain('overflow-wrap: normal;');
     expect(prepared.html).toContain('background: var(--alt-row);');
     expect(prepared.html).toContain('border: 1px solid var(--border);');
@@ -378,7 +380,7 @@ describe('useNoteStore load safety & draft preservation', () => {
   it('sets loadError without wiping note/notFound, drops stale loads, and preserves dirty draft on cleanup failure', async () => {
     let failGet = false;
     let failUpdate = false;
-    const slowResolvers: Array<(n: unknown) => void> = [];
+    const slowResolvers: ((n: unknown) => void)[] = [];
     const notes = new Map([
       [
         'n1',
@@ -448,18 +450,19 @@ describe('useNoteStore load safety & draft preservation', () => {
     await slowPromise;
     expect(useNoteStore.getState().note?.id).toBe('n2');
 
-    // loadError does not wipe existing note or mark notFound
+    // Switching to another note clears stale note; loadError does not mark notFound
     failGet = true;
     await useNoteStore.getState().loadNote('n1');
     expect(useNoteStore.getState().loadError).toBe('DB read failed');
     expect(useNoteStore.getState().notFound).toBe(false);
-    expect(useNoteStore.getState().note?.id).toBe('n2');
+    expect(useNoteStore.getState().note).toBeNull();
 
     useNoteStore.getState().clearError();
     expect(useNoteStore.getState().loadError).toBeNull();
     failGet = false;
 
     // Cleanup failure preserves dirty draft & surfaces loadError
+    await useNoteStore.getState().loadNote('n2');
     useNoteStore.getState().updateContent('Unsaved critical draft');
     failUpdate = true;
     useNoteStore.getState().cleanup();

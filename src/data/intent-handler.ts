@@ -1,12 +1,25 @@
 import { NativeModules, Platform } from 'react-native';
-import { File } from 'expo-file-system';
 import type { MindBoxDB } from './db-interface';
+import { cleanupTempCacheUri, getFileExtension } from './file-storage';
 import {
   importAnyFileFromUri,
   importFileContent,
+  inspectNativeContentUri,
+  isOpaqueUuidFilename,
+  recoverReadableTitleFromContent,
   type ImportedItemResult,
+  type InspectedContentUriMetadata,
 } from './file-import';
 import type { Note } from './types';
+
+export {
+  inspectNativeContentUri,
+  isOpaqueUuidFilename,
+  recoverReadableTitleFromContent,
+  type InspectedContentUriMetadata,
+};
+
+export type ShareIntentAction = 'view' | 'send' | 'send_multiple';
 
 export interface IncomingShareItem {
   uri?: string | null;
@@ -15,11 +28,15 @@ export interface IncomingShareItem {
   mimeType?: string | null;
   content?: string | null;
   subject?: string | null;
+  extraTitle?: string | null;
+  clipLabel?: string | null;
   sizeBytes?: number | null;
   error?: string | null;
+  action?: ShareIntentAction | null;
 }
 
 export interface IncomingSharePayload extends IncomingShareItem {
+  action?: ShareIntentAction | null;
   items?: IncomingShareItem[] | null;
 }
 
@@ -99,16 +116,13 @@ export async function consumeNativePendingShare(): Promise<IncomingSharePayload 
   return nativeMod.consumePendingShare();
 }
 
-function cleanupTempCacheUri(cacheUri?: string | null): void {
-  if (!cacheUri || Platform.OS === 'web') return;
-  try {
-    const file = new File(cacheUri);
-    if (file.exists) {
-      file.delete();
-    }
-  } catch {
-    // Ignore temp file cleanup failures
-  }
+function isGenericMimeType(mimeType?: string | null): boolean {
+  const normalized = (mimeType ?? '').toLowerCase().split(';')[0].trim();
+  return (
+    !normalized ||
+    normalized === 'application/octet-stream' ||
+    normalized === '*/*'
+  );
 }
 
 export function discardShareBatch(payload: IncomingSharePayload | null): void {
@@ -138,6 +152,20 @@ export async function handleIncomingShareBatchDetailed(
 
   const results: ImportedItemResult[] = [];
   const errors: string[] = [];
+  const inspectedUriCache = new Map<
+    string,
+    Promise<InspectedContentUriMetadata | null>
+  >();
+
+  const inspectContentUriMemoized = (
+    uri: string,
+  ): Promise<InspectedContentUriMetadata | null> => {
+    const existing = inspectedUriCache.get(uri);
+    if (existing) return existing;
+    const pending = inspectNativeContentUri(uri);
+    inspectedUriCache.set(uri, pending);
+    return pending;
+  };
 
   for (const item of rawItems) {
     try {
@@ -177,14 +205,65 @@ export async function handleIncomingShareBatchDetailed(
 
       const sourceUri = item.cacheUri || item.uri;
       if (sourceUri && (item.cacheUri || isFileShareUrl(sourceUri))) {
-        const fileName = item.fileName?.trim() || extractFileNameFromUri(sourceUri);
+        let resolvedFileName = item.fileName?.trim() || '';
+        let resolvedMimeType = item.mimeType;
+        let resolvedSizeBytes = item.sizeBytes ?? undefined;
+
+        const contentUri =
+          item.uri && item.uri.trim().toLowerCase().startsWith('content://')
+            ? item.uri
+            : sourceUri.trim().toLowerCase().startsWith('content://')
+              ? sourceUri
+              : null;
+
+        if (
+          contentUri &&
+          (!resolvedFileName ||
+            isOpaqueUuidFilename(resolvedFileName) ||
+            isGenericMimeType(resolvedMimeType))
+        ) {
+          const originalExt =
+            getFileExtension(resolvedFileName) ||
+            getFileExtension(extractFileNameFromUri(contentUri));
+          const inspected = await inspectContentUriMemoized(contentUri);
+          if (inspected?.fileName?.trim()) {
+            const candidate = inspected.fileName.trim();
+            if (!resolvedFileName || !isOpaqueUuidFilename(candidate)) {
+              resolvedFileName =
+                originalExt && !getFileExtension(candidate)
+                  ? `${candidate}${originalExt}`
+                  : candidate;
+            }
+          }
+          if (
+            isGenericMimeType(resolvedMimeType) &&
+            inspected?.mimeType &&
+            !isGenericMimeType(inspected.mimeType)
+          ) {
+            resolvedMimeType = inspected.mimeType;
+          }
+          if (
+            resolvedSizeBytes === undefined &&
+            typeof inspected?.sizeBytes === 'number'
+          ) {
+            resolvedSizeBytes = inspected.sizeBytes;
+          }
+        }
+
+        const fileName = resolvedFileName || extractFileNameFromUri(sourceUri);
+        // If native already materialized the stream to cacheUri, prefer cacheUri as the source of truth.
+        const normalizedTextContent = item.cacheUri
+          ? undefined
+          : typeof item.content === 'string' && item.content.length > 0
+            ? item.content
+            : undefined;
         const imported = await importAnyFileFromUri(db, {
           uri: sourceUri,
           fileName,
           folderId,
-          mimeType: item.mimeType,
-          size: item.sizeBytes ?? undefined,
-          textContent: item.content,
+          mimeType: resolvedMimeType,
+          size: resolvedSizeBytes,
+          textContent: normalizedTextContent,
         });
         results.push(imported);
       }
@@ -247,5 +326,5 @@ export async function handleIncomingUrl(
   folderId: string | null = null,
 ): Promise<Note | null> {
   if (!isFileShareUrl(url)) return null;
-  return handleIncomingSharePayload(db, { uri: url }, folderId);
+  return handleIncomingSharePayload(db, { uri: url, action: 'view' }, folderId);
 }

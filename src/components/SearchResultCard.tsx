@@ -65,6 +65,13 @@ function HighlightedText({
   );
 }
 
+function dirTextStyle(dir: 'ltr' | 'rtl') {
+  return {
+    textAlign: (dir === 'rtl' ? 'right' : 'left') as 'right' | 'left',
+    writingDirection: dir,
+  };
+}
+
 export function SearchResultCard({
   note,
   query,
@@ -73,19 +80,19 @@ export function SearchResultCard({
 }: SearchResultCardProps) {
   const theme = useTheme();
   const snippet = extractSnippet(note.content, query);
-  const isRtl = detectTextDirection(note.title) === 'rtl';
-  const alignStyle = {
-    textAlign: (isRtl ? 'right' : 'left') as 'right' | 'left',
-    writingDirection: (isRtl ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
-  };
+  const titleStyle = dirTextStyle(detectTextDirection(note.title));
+  const pathStyle = dirTextStyle(folderPath ? detectTextDirection(folderPath) : 'ltr');
+  const snippetStyle = dirTextStyle(detectTextDirection(snippet));
 
   return (
     <TouchableOpacity
       style={[styles.row, { borderBottomColor: theme.border }]}
       onPress={onPress}
       activeOpacity={0.65}
+      accessibilityRole="button"
+      accessibilityLabel={note.title}
     >
-      <Text style={[styles.title, alignStyle, { color: theme.text }]} numberOfLines={1}>
+      <Text style={[styles.title, titleStyle, { color: theme.text }]} numberOfLines={1}>
         <HighlightedText
           text={note.title}
           query={query}
@@ -93,11 +100,11 @@ export function SearchResultCard({
           highlightBg={theme.highlight.yellow}
         />
       </Text>
-      <Text style={[styles.path, { textAlign: alignStyle.textAlign, color: theme.h2 }]} numberOfLines={1}>
+      <Text style={[styles.path, pathStyle, { color: theme.h2 }]} numberOfLines={1}>
         {folderPath ? `Home › ${folderPath}` : 'Home'}
       </Text>
       {snippet.length > 0 ? (
-        <Text style={[styles.snippet, alignStyle, { color: theme.muted }]} numberOfLines={2}>
+        <Text style={[styles.snippet, snippetStyle, { color: theme.muted }]} numberOfLines={2}>
           <HighlightedText
             text={snippet}
             query={query}

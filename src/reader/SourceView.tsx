@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Direction } from '../data/types';
 import { useTheme } from '../theme';
 
@@ -21,7 +22,8 @@ interface SourceViewProps {
   content: string;
   fontSize: number;
   direction: Direction;
-  onCopyFullSource?: () => void;
+  onCopyFullSource?: () => Promise<boolean> | boolean | void;
+  onShareSource?: () => void;
   onScrollProgress?: (ratio: number) => void;
 }
 
@@ -39,7 +41,31 @@ export interface SourceMetadata {
 
 const CHUNK_LINES = 60;
 const CHUNK_SOFT_CHAR_LIMIT = 16_000;
+const MAX_SINGLE_LINE_CHARS = 12_000;
 const LONG_LINE_THRESHOLD = 4_000;
+
+function countUtf8Bytes(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
 
 export function formatSourceByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -47,28 +73,95 @@ export function formatSourceByteSize(bytes: number): string {
   return `${kb >= 10 ? Math.round(kb) : kb.toFixed(1)} KB`;
 }
 
-export function analyzeSourceContent(content: string): SourceMetadata {
+export interface SourceAnalysisResult {
+  meta: SourceMetadata;
+  chunks: SourceChunk[];
+}
+
+/**
+ * Computes source metadata and newline-delimited chunks in a single pass
+ * without mutating or truncating any line.
+ */
+export function analyzeAndChunkSource(content: string): SourceAnalysisResult {
   if (!content) {
     return {
-      lineCount: 0,
-      byteLength: 0,
-      sizeLabel: '0 B',
-      hasVeryLongLine: false,
+      meta: {
+        lineCount: 0,
+        byteLength: 0,
+        sizeLabel: '0 B',
+        hasVeryLongLine: false,
+      },
+      chunks: [],
     };
   }
+
   const lines = content.split('\n');
-  const byteLength =
-    typeof TextEncoder !== 'undefined'
-      ? new TextEncoder().encode(content).length
-      : content.length;
-  const hasVeryLongLine = lines.some((line) => line.length > LONG_LINE_THRESHOLD);
+  const byteLength = countUtf8Bytes(content);
+
+  let hasVeryLongLine = false;
+  const chunks: SourceChunk[] = [];
+  let batch: string[] = [];
+  let batchChars = 0;
+  let chunkStartLine = 0;
+
+  const flushBatch = (nextStartLine: number) => {
+    if (batch.length > 0) {
+      chunks.push({ key: `c-${chunkStartLine}`, text: batch.join('\n') });
+      batch = [];
+      batchChars = 0;
+    }
+    chunkStartLine = nextStartLine;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length > LONG_LINE_THRESHOLD) {
+      hasVeryLongLine = true;
+    }
+
+    if (line.length > MAX_SINGLE_LINE_CHARS) {
+      flushBatch(i + 1);
+      let offset = 0;
+      while (offset < line.length) {
+        let end = Math.min(line.length, offset + MAX_SINGLE_LINE_CHARS);
+        if (end < line.length) {
+          const prevCode = line.charCodeAt(end - 1);
+          if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+            end -= 1;
+          }
+        }
+        chunks.push({
+          key: `c-${i}-s${offset}`,
+          text: line.slice(offset, end),
+        });
+        offset = end;
+      }
+      continue;
+    }
+
+    batch.push(line);
+    batchChars += line.length + 1;
+
+    if (batch.length >= CHUNK_LINES || batchChars >= CHUNK_SOFT_CHAR_LIMIT) {
+      flushBatch(i + 1);
+    }
+  }
+
+  flushBatch(lines.length);
 
   return {
-    lineCount: lines.length,
-    byteLength,
-    sizeLabel: formatSourceByteSize(byteLength),
-    hasVeryLongLine,
+    meta: {
+      lineCount: lines.length,
+      byteLength,
+      sizeLabel: formatSourceByteSize(byteLength),
+      hasVeryLongLine,
+    },
+    chunks,
   };
+}
+
+export function analyzeSourceContent(content: string): SourceMetadata {
+  return analyzeAndChunkSource(content).meta;
 }
 
 /**
@@ -76,33 +169,7 @@ export function analyzeSourceContent(content: string): SourceMetadata {
  * without mutating or truncating any line.
  */
 export function buildSourceChunks(content: string): SourceChunk[] {
-  if (!content) return [];
-  const lines = content.split('\n');
-  const out: SourceChunk[] = [];
-  let batch: string[] = [];
-  let batchChars = 0;
-  let chunkStartLine = 0;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    batch.push(line);
-    batchChars += line.length + 1;
-
-    const reachedLineCap = batch.length >= CHUNK_LINES;
-    const reachedCharCap = batchChars >= CHUNK_SOFT_CHAR_LIMIT;
-    if (reachedLineCap || reachedCharCap) {
-      out.push({ key: `c-${chunkStartLine}`, text: batch.join('\n') });
-      batch = [];
-      batchChars = 0;
-      chunkStartLine = i + 1;
-    }
-  }
-
-  if (batch.length > 0) {
-    out.push({ key: `c-${chunkStartLine}`, text: batch.join('\n') });
-  }
-
-  return out;
+  return analyzeAndChunkSource(content).chunks;
 }
 
 export function SourceView({
@@ -110,9 +177,11 @@ export function SourceView({
   fontSize,
   direction,
   onCopyFullSource,
+  onShareSource,
   onScrollProgress,
 }: SourceViewProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [wrap, setWrap] = useState(true);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -127,16 +196,23 @@ export function SourceView({
   const resolvedDir: 'rtl' | 'ltr' = direction === 'rtl' ? 'rtl' : 'ltr';
   const scaledSize = Math.round((14.5 * fontSize) / 100);
 
-  const meta = useMemo(() => analyzeSourceContent(content), [content]);
-  const chunks = useMemo(() => buildSourceChunks(content), [content]);
+  const { meta, chunks } = useMemo(() => analyzeAndChunkSource(content), [content]);
 
-  const handleCopySource = () => {
+  const handleCopySource = async () => {
     if (!content) return;
-    if (onCopyFullSource) {
-      onCopyFullSource();
-    } else {
-      void Clipboard.setStringAsync(content);
+    let ok = false;
+    try {
+      if (onCopyFullSource) {
+        const res = await onCopyFullSource();
+        ok = res !== false;
+      } else {
+        const res = await Clipboard.setStringAsync(content);
+        ok = res !== false;
+      }
+    } catch {
+      ok = false;
     }
+    if (!ok) return;
     setCopied(true);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
@@ -151,9 +227,15 @@ export function SourceView({
     onScrollProgress(ratio);
   };
 
+  const webPreStyle: TextStyle | undefined =
+    !wrap && Platform.OS === 'web'
+      ? ({ whiteSpace: 'pre' } as unknown as TextStyle)
+      : undefined;
+
   const sourceTextStyle: StyleProp<TextStyle> = [
     styles.source,
     !wrap && styles.sourceNoWrap,
+    webPreStyle,
     {
       color: theme.text,
       fontSize: scaledSize,
@@ -168,7 +250,12 @@ export function SourceView({
       <View
         style={[
           styles.toolbar,
-          { backgroundColor: theme.surface, borderBottomColor: theme.border },
+          {
+            backgroundColor: theme.surface,
+            borderBottomColor: theme.border,
+            paddingLeft: Math.max(14, insets.left + 8),
+            paddingRight: Math.max(14, insets.right + 8),
+          },
         ]}
       >
         <View style={styles.metaGroup}>
@@ -228,7 +315,7 @@ export function SourceView({
               },
             ]}
             disabled={!content}
-            onPress={handleCopySource}
+            onPress={() => void handleCopySource()}
             accessibilityRole="button"
             accessibilityLabel="Copy full source"
           >
@@ -246,11 +333,41 @@ export function SourceView({
               {copied ? 'Copied' : 'Copy Full Source'}
             </Text>
           </TouchableOpacity>
+
+          {onShareSource ? (
+            <TouchableOpacity
+              style={[
+                styles.toolBtn,
+                {
+                  backgroundColor: theme.panel2,
+                  borderColor: theme.border,
+                  opacity: content ? 1 : 0.45,
+                },
+              ]}
+              disabled={!content}
+              onPress={onShareSource}
+              accessibilityRole="button"
+              accessibilityLabel="Share source"
+            >
+              <Feather name="share-2" size={14} color={theme.text} />
+              <Text style={[styles.toolBtnText, { color: theme.text }]}>
+                Share
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
       {chunks.length === 0 ? (
-        <View style={styles.emptyBox}>
+        <View
+          style={[
+            styles.emptyBox,
+            {
+              paddingLeft: Math.max(28, insets.left + 16),
+              paddingRight: Math.max(28, insets.right + 16),
+            },
+          ]}
+        >
           <Feather name="file-text" size={26} color={theme.muted} />
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
             Empty note
@@ -259,39 +376,62 @@ export function SourceView({
             No raw source content yet. Tap Edit to add content.
           </Text>
         </View>
-      ) : (
+      ) : wrap ? (
         <FlatList
           data={chunks}
           keyExtractor={(item) => item.key}
           style={styles.list}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingLeft: Math.max(16, insets.left + 8),
+              paddingRight: Math.max(16, insets.right + 8),
+            },
+          ]}
           initialNumToRender={10}
           maxToRenderPerBatch={8}
           windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={false}
           onScroll={onScrollProgress ? handleScroll : undefined}
           scrollEventThrottle={64}
-          renderItem={({ item }) => {
-            const textNode = (
+          renderItem={({ item }) => (
+            <Text selectable style={sourceTextStyle}>
+              {item.text.length > 0 ? item.text : ' '}
+            </Text>
+          )}
+        />
+      ) : (
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          style={styles.list}
+          showsHorizontalScrollIndicator={true}
+          contentContainerStyle={styles.hScrollContent}
+        >
+          <FlatList
+            data={chunks}
+            keyExtractor={(item) => item.key}
+            style={styles.list}
+            contentContainerStyle={[
+              styles.content,
+              {
+                paddingLeft: Math.max(16, insets.left + 8),
+                paddingRight: Math.max(16, insets.right + 8),
+              },
+            ]}
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={7}
+            removeClippedSubviews={false}
+            onScroll={onScrollProgress ? handleScroll : undefined}
+            scrollEventThrottle={64}
+            renderItem={({ item }) => (
               <Text selectable style={sourceTextStyle}>
                 {item.text.length > 0 ? item.text : ' '}
               </Text>
-            );
-
-            if (wrap) return textNode;
-
-            return (
-              <ScrollView
-                horizontal
-                nestedScrollEnabled
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.hScrollContent}
-              >
-                {textNode}
-              </ScrollView>
-            );
-          }}
-        />
+            )}
+          />
+        </ScrollView>
       )}
     </View>
   );
@@ -358,6 +498,7 @@ const styles = StyleSheet.create({
   },
   hScrollContent: {
     minWidth: '100%',
+    flexGrow: 1,
   },
   source: {
     fontFamily: Platform.select({

@@ -2,6 +2,7 @@ import { MindBoxDB } from '../data/db-interface';
 import { SQLiteDB } from '../data/sqlite-db';
 
 let dbInstance: MindBoxDB | null = null;
+let initPromise: Promise<void> | null = null;
 
 /**
  * Returns the singleton MindBoxDB instance.
@@ -20,7 +21,16 @@ export function getDB(): MindBoxDB {
  */
 export async function initializeDB(): Promise<void> {
   if (dbInstance) return;
-  const db = new SQLiteDB();
-  await db.initialize();
-  dbInstance = db;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    const db = new SQLiteDB();
+    await db.initialize();
+    dbInstance = db;
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
+
+  return initPromise;
 }

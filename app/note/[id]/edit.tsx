@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
+  ActivityIndicator,
   View,
   TextInput,
   Text,
@@ -9,14 +10,17 @@ import {
   Platform,
   StyleSheet,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { Feather } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../../src/theme';
 import { useNoteStore, useSettingsStore } from '../../../src/state';
+import { useToast } from '../../../src/hooks/useToast';
 import {
   ActionMenu,
   SegmentedControl,
+  ShareSheet,
   Toast,
   ScreenTransition,
   NoteNotFound,
@@ -41,6 +45,7 @@ import {
   exportNoteAsMarkdown,
   sanitizeFilename,
 } from '../../../src/editor';
+import { exportNoteAsHtml } from '../../../src/editor/export';
 
 type EditorMode = 'edit' | 'preview';
 
@@ -50,20 +55,40 @@ export default function EditorScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
 
-  const { note, isDirty, notFound, loadNote, updateTitle, updateContent, save, cleanup } =
-    useNoteStore();
+  const {
+    note,
+    isDirty,
+    notFound,
+    loadError,
+    loadNote,
+    updateTitle,
+    updateContent,
+    save,
+    cleanup,
+    clearError,
+  } = useNoteStore();
   const { direction, fontSize } = useSettingsStore();
+  const { toast, showToast } = useToast(2500);
 
+  const [prevId, setPrevId] = useState(id);
   const [mode, setMode] = useState<EditorMode>('edit');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [selection, setSelection] = useState<TextSelection>({ start: 0, end: 0 });
+  const [shareOpen, setShareOpen] = useState(false);
+  const [hasEdited, setHasEdited] = useState(false);
   const [history, setHistory] = useState<HistoryState>(() => createHistory(''));
 
+  if (prevId !== id) {
+    setPrevId(id);
+    setMode('edit');
+    setMenuOpen(false);
+    setShareOpen(false);
+    setHasEdited(false);
+  }
+
+  const selectionRef = useRef<TextSelection>({ start: 0, end: 0 });
   const historyRef = useRef<HistoryState>(history);
   const initializedNoteIdRef = useRef<string | null>(null);
   const historyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bodyInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   const commitHistoryState = (next: HistoryState) => {
@@ -72,11 +97,11 @@ export default function EditorScreen() {
   };
 
   useEffect(() => {
+    initializedNoteIdRef.current = null;
     if (id) void loadNote(id);
     return () => {
       if (historyTimerRef.current) clearTimeout(historyTimerRef.current);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      cleanup();
+      cleanup(id);
     };
   }, [id, loadNote, cleanup]);
 
@@ -85,7 +110,10 @@ export default function EditorScreen() {
       initializedNoteIdRef.current = note.id;
       const initial = createHistory(note.content);
       commitHistoryState(initial);
-      setSelection({ start: note.content.length, end: note.content.length });
+      selectionRef.current = {
+        start: note.content.length,
+        end: note.content.length,
+      };
     }
   }, [note]);
 
@@ -100,17 +128,30 @@ export default function EditorScreen() {
     };
   }, [save]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMessage(null), 2500);
+  const applyNativeSelection = (nextSelection: TextSelection) => {
+    selectionRef.current = nextSelection;
+    requestAnimationFrame(() => {
+      const input = bodyInputRef.current as unknown as {
+        setSelection?: (start: number, end: number) => void;
+        setSelectionRange?: (start: number, end: number) => void;
+      } | null;
+      if (!input) return;
+      if (typeof input.setSelection === 'function') {
+        input.setSelection(nextSelection.start, nextSelection.end);
+      } else if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(nextSelection.start, nextSelection.end);
+      }
+    });
   };
 
-  const scheduleHistoryPush = (content: string, nextSelection: TextSelection) => {
+  const scheduleHistoryPush = (content: string) => {
     if (historyTimerRef.current) clearTimeout(historyTimerRef.current);
     historyTimerRef.current = setTimeout(() => {
       commitHistoryState(
-        pushSnapshot(historyRef.current, { content, selection: nextSelection }),
+        pushSnapshot(historyRef.current, {
+          content,
+          selection: selectionRef.current,
+        }),
       );
     }, 400);
   };
@@ -133,47 +174,67 @@ export default function EditorScreen() {
     commitHistoryState(withAfter);
   };
 
-  const handleBodyChange = (nextText: string) => {
-    if (!note) return;
+  const handleTitleChange = (nextTitle: string) => {
+    setHasEdited(true);
+    updateTitle(nextTitle);
+  };
 
-    if (note.format === 'markdown') {
-      const continuation = continueListOnEnter(note.content, nextText);
+  const handleBodyChange = (nextText: string) => {
+    const currentContent = useNoteStore.getState().note?.content ?? note?.content;
+    if (currentContent === undefined) return;
+
+    setHasEdited(true);
+    if (note?.format === 'markdown') {
+      const continuation = continueListOnEnter(currentContent, nextText);
       if (continuation) {
         commitImmediateHistory(
-          note.content,
-          selection,
+          currentContent,
+          selectionRef.current,
           continuation.content,
           continuation.selection,
         );
         updateContent(continuation.content);
-        setSelection(continuation.selection);
+        applyNativeSelection(continuation.selection);
         return;
       }
     }
 
     updateContent(nextText);
-    scheduleHistoryPush(nextText, selection);
+    scheduleHistoryPush(nextText);
   };
 
   const handleToolbarAction = (action: ToolbarAction) => {
-    if (!note) return;
-    const result = applyToolbarAction(action, note.content, selection);
-    commitImmediateHistory(note.content, selection, result.content, result.selection);
+    const currentContent = useNoteStore.getState().note?.content ?? note?.content;
+    if (currentContent === undefined) return;
+    const prevSelection = selectionRef.current;
+    const result = applyToolbarAction(action, currentContent, prevSelection);
+    commitImmediateHistory(
+      currentContent,
+      prevSelection,
+      result.content,
+      result.selection,
+    );
+    setHasEdited(true);
     updateContent(result.content);
-    setSelection(result.selection);
     bodyInputRef.current?.focus();
+    applyNativeSelection(result.selection);
   };
 
   const handleUndo = () => {
-    if (!note) return;
+    const currentContent = useNoteStore.getState().note?.content ?? note?.content;
+    if (currentContent === undefined) return;
     if (historyTimerRef.current) clearTimeout(historyTimerRef.current);
     const current = historyRef.current;
-    const synced = pushSnapshot(current, { content: note.content, selection });
+    const synced = pushSnapshot(current, {
+      content: currentContent,
+      selection: selectionRef.current,
+    });
     if (!canUndo(synced)) return;
     const next = undoHistory(synced);
     commitHistoryState(next);
+    setHasEdited(true);
     updateContent(next.present.content);
-    setSelection(next.present.selection);
+    applyNativeSelection(next.present.selection);
   };
 
   const handleRedo = () => {
@@ -183,8 +244,9 @@ export default function EditorScreen() {
     if (!canRedo(current)) return;
     const next = redoHistory(current);
     commitHistoryState(next);
+    setHasEdited(true);
     updateContent(next.present.content);
-    setSelection(next.present.selection);
+    applyNativeSelection(next.present.selection);
   };
 
   const handleModeChange = async (nextMode: EditorMode) => {
@@ -196,28 +258,152 @@ export default function EditorScreen() {
     setMode(nextMode);
   };
 
-  const handleCopyMarkdown = async () => {
+  const handleCopySource = async () => {
     if (!note) return;
+    if (note.format === 'html') {
+      try {
+        const ok = await Clipboard.setStringAsync(note.content);
+        showToast(ok !== false ? 'Copied Raw HTML' : 'Copy failed', {
+          tone: ok !== false ? 'success' : 'error',
+        });
+      } catch {
+        showToast('Copy failed', { tone: 'error' });
+      }
+      return;
+    }
     const ok = await copyNoteAsMarkdown(note);
-    showToast(ok ? 'Copied as Markdown' : 'Copy failed');
+    showToast(ok ? 'Copied as Markdown' : 'Copy failed', {
+      tone: ok ? 'success' : 'error',
+    });
   };
 
-  const handleExportMarkdown = async () => {
+  const handleExportSource = async () => {
     if (!note) return;
-    await save();
-    const filename = `${sanitizeFilename(note.title)}.md`;
+    const saved = await save();
+    if (!saved) {
+      showToast('Save failed before export', { tone: 'error' });
+      return;
+    }
+    const ext = note.format === 'html' ? 'html' : 'md';
+    const filename = `${sanitizeFilename(note.title)}.${ext}`;
     try {
-      await exportNoteAsMarkdown(note);
-      showToast(`Saved ${filename}`);
+      if (note.format === 'html') {
+        await exportNoteAsHtml(note, theme, { fontSize, direction });
+      } else {
+        await exportNoteAsMarkdown(note);
+      }
+      showToast(`Saved ${filename}`, { tone: 'success' });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Export failed');
+      showToast(err instanceof Error ? err.message : 'Export failed', {
+        tone: 'error',
+      });
     }
   };
+
+  const handleOpenShare = async () => {
+    if (!note) return;
+    const saved = await save();
+    if (!saved) {
+      showToast('Save failed before sharing', { tone: 'error' });
+      return;
+    }
+    setShareOpen(true);
+  };
+
+  const renderFallbackHeader = (titleText: string) => (
+    <View
+      style={[
+        styles.fallbackHeader,
+        {
+          paddingTop: Math.max(8, insets.top + 4),
+          paddingLeft: Math.max(12, insets.left + 8),
+          paddingRight: Math.max(12, insets.right + 8),
+          backgroundColor: theme.panel,
+          borderBottomColor: theme.border,
+        },
+      ]}
+    >
+      <TouchableOpacity
+        style={styles.iconBtn}
+        onPress={() => router.back()}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+      >
+        <Feather name="chevron-left" size={24} color={theme.text} />
+      </TouchableOpacity>
+      <Text style={[styles.fallbackTitle, { color: theme.text }]} numberOfLines={1}>
+        {titleText}
+      </Text>
+    </View>
+  );
 
   if (notFound) {
     return (
       <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
-        <NoteNotFound onBackHome={() => router.replace('/')} />
+        <View style={[styles.container, { backgroundColor: theme.background }]}>
+          {renderFallbackHeader('Note not found')}
+          <NoteNotFound onBackHome={() => router.replace('/')} />
+        </View>
+      </ScreenTransition>
+    );
+  }
+
+  if (loadError && !note) {
+    return (
+      <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
+        <View style={[styles.container, { backgroundColor: theme.background }]}>
+          {renderFallbackHeader('Could not open note')}
+          <View
+            style={[
+              styles.recoveryBox,
+              {
+                paddingLeft: Math.max(28, insets.left + 16),
+                paddingRight: Math.max(28, insets.right + 16),
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.recoveryIconWrap,
+                { backgroundColor: theme.callout, borderColor: theme.border },
+              ]}
+            >
+              <Feather name="alert-circle" size={26} color={theme.danger} />
+            </View>
+            <Text style={[styles.recoveryTitle, { color: theme.text }]}>
+              Failed to load note
+            </Text>
+            <Text style={[styles.recoveryMessage, { color: theme.muted }]}>
+              {loadError}
+            </Text>
+            <View style={styles.recoveryActions}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => {
+                  clearError();
+                  if (id) void loadNote(id);
+                }}
+                style={[styles.recoveryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={[styles.recoveryBtnText, { color: theme.onAccent }]}>
+                  Retry
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => router.back()}
+                style={[
+                  styles.recoverySecondaryBtn,
+                  { backgroundColor: theme.panel2, borderColor: theme.border },
+                ]}
+              >
+                <Text style={[styles.recoveryBtnText, { color: theme.text }]}>
+                  Go Back
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
       </ScreenTransition>
     );
   }
@@ -225,24 +411,55 @@ export default function EditorScreen() {
   if (!note) {
     return (
       <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
-        <View style={[styles.container, { backgroundColor: theme.background }]} />
+        <View style={[styles.container, { backgroundColor: theme.background }]}>
+          {renderFallbackHeader('Opening note…')}
+          <View
+            style={[
+              styles.loadingBox,
+              {
+                paddingLeft: Math.max(24, insets.left + 16),
+                paddingRight: Math.max(24, insets.right + 16),
+              },
+            ]}
+          >
+            <ActivityIndicator size="large" color={theme.accent} />
+            <Text style={[styles.loadingText, { color: theme.muted }]}>
+              Opening note...
+            </Text>
+          </View>
+        </View>
       </ScreenTransition>
     );
   }
 
   const handleSaveNow = async () => {
-    await save();
-    showToast('Saved');
+    const ok = await save();
+    showToast(ok ? 'Saved' : 'Save failed', {
+      tone: ok ? 'success' : 'error',
+    });
   };
 
   const handleBackPress = async () => {
-    await save();
+    if (isDirty) {
+      const ok = await save();
+      if (!ok) {
+        showToast('Save failed — tap Save to retry', { tone: 'error' });
+        return;
+      }
+    }
     router.back();
   };
 
   const titleDir = resolveEditorDirection(direction, note.title);
   const bodyDir = resolveEditorDirection(direction, note.content);
   const scaledBodyFont = Math.round((16 * fontSize) / 100);
+  const saveStatusText = loadError
+    ? 'Save failed'
+    : isDirty
+      ? 'Saving...'
+      : hasEdited
+        ? 'Saved'
+        : '';
 
   return (
     <ScreenTransition direction="horizontal" style={{ backgroundColor: theme.background }}>
@@ -253,6 +470,8 @@ export default function EditorScreen() {
           {
             backgroundColor: theme.panel,
             paddingTop: Math.max(8, insets.top + 4),
+            paddingLeft: Math.max(12, insets.left + 8),
+            paddingRight: Math.max(12, insets.right + 8),
           },
         ]}
       >
@@ -264,8 +483,14 @@ export default function EditorScreen() {
           <Feather name="chevron-left" size={24} color={theme.text} />
         </TouchableOpacity>
 
-        <Text style={[styles.saveStatus, { color: theme.muted }]} numberOfLines={1}>
-          {isDirty ? 'Saving...' : 'Saved · just now'}
+        <Text
+          style={[
+            styles.saveStatus,
+            { color: loadError ? theme.danger : theme.muted },
+          ]}
+          numberOfLines={1}
+        >
+          {saveStatusText}
         </Text>
 
         <AnimatedPressable
@@ -317,17 +542,34 @@ export default function EditorScreen() {
         </TouchableOpacity>
       </View>
 
-      <SegmentedControl<EditorMode>
-        value={mode}
-        onChange={(m) => void handleModeChange(m)}
-        options={[
-          { value: 'edit', label: 'Edit' },
-          { value: 'preview', label: 'Preview' },
-        ]}
-      />
+      <View
+        style={{
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          backgroundColor: theme.panel,
+        }}
+      >
+        <SegmentedControl<EditorMode>
+          value={mode}
+          onChange={(m) => void handleModeChange(m)}
+          options={[
+            { value: 'edit', label: 'Edit' },
+            { value: 'preview', label: 'Preview' },
+          ]}
+        />
+      </View>
 
       {mode === 'preview' ? (
-        <View style={[styles.flex, { paddingBottom: insets.bottom }]}>
+        <View
+          style={[
+            styles.flex,
+            {
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
           <EditorPreview note={note} fontSize={fontSize} direction={direction} />
         </View>
       ) : (
@@ -343,10 +585,12 @@ export default function EditorScreen() {
                 color: theme.text,
                 textAlign: titleDir === 'rtl' ? 'right' : 'left',
                 writingDirection: titleDir,
+                paddingLeft: Math.max(16, insets.left + 8),
+                paddingRight: Math.max(16, insets.right + 8),
               },
             ]}
             value={note.title}
-            onChangeText={updateTitle}
+            onChangeText={handleTitleChange}
             placeholder="Note title"
             placeholderTextColor={theme.muted}
           />
@@ -367,13 +611,16 @@ export default function EditorScreen() {
                       ? 'right'
                       : 'left',
                 writingDirection: note.format === 'html' ? 'ltr' : bodyDir,
+                paddingLeft: Math.max(16, insets.left + 8),
+                paddingRight: Math.max(16, insets.right + 8),
               },
               note.format === 'html' && styles.monospace,
             ]}
             value={note.content}
             onChangeText={handleBodyChange}
-            selection={selection}
-            onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
+            onSelectionChange={(e) => {
+              selectionRef.current = e.nativeEvent.selection;
+            }}
             placeholder={
               note.format === 'html'
                 ? 'Write or paste HTML...'
@@ -387,7 +634,14 @@ export default function EditorScreen() {
             autoFocus
           />
 
-          <View style={{ paddingBottom: insets.bottom }}>
+          <View
+            style={{
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+              backgroundColor: theme.panel,
+            }}
+          >
             <EditorToolbar
               format={note.format}
               canUndo={canUndo(history)}
@@ -404,21 +658,64 @@ export default function EditorScreen() {
         visible={menuOpen}
         title={note.title || 'Note'}
         onClose={() => setMenuOpen(false)}
-        items={[
-          {
-            label: 'Copy as Markdown',
-            icon: 'copy',
-            onPress: () => void handleCopyMarkdown(),
-          },
-          {
-            label: 'Export as .md',
-            icon: 'share',
-            onPress: () => void handleExportMarkdown(),
-          },
-        ]}
+        items={
+          note.format === 'html'
+            ? [
+                {
+                  label: 'Share to apps...',
+                  icon: 'share-2',
+                  onPress: () => void handleOpenShare(),
+                },
+                {
+                  label: 'Copy Raw HTML',
+                  icon: 'copy',
+                  onPress: () => void handleCopySource(),
+                },
+                {
+                  label: 'Export as .html',
+                  icon: 'share',
+                  onPress: () => void handleExportSource(),
+                },
+              ]
+            : [
+                {
+                  label: 'Share to apps...',
+                  icon: 'share-2',
+                  onPress: () => void handleOpenShare(),
+                },
+                {
+                  label: 'Copy as Markdown',
+                  icon: 'copy',
+                  onPress: () => void handleCopySource(),
+                },
+                {
+                  label: 'Export as .md',
+                  icon: 'share',
+                  onPress: () => void handleExportSource(),
+                },
+              ]
+        }
       />
 
-      <Toast visible={toastMessage !== null} message={toastMessage ?? ''} />
+      <ShareSheet
+        visible={shareOpen}
+        payload={{
+          kind: 'note',
+          note,
+          fontSize,
+          direction,
+        }}
+        onClose={() => setShareOpen(false)}
+        onFeedback={(msg, tone) => showToast(msg, { tone: tone ?? 'success' })}
+      />
+
+      <Toast
+        visible={toast !== null}
+        message={toast?.message ?? ''}
+        tone={toast?.tone ?? 'success'}
+        actionLabel={toast?.actionLabel}
+        onAction={toast?.onAction}
+      />
       </View>
     </ScreenTransition>
   );
@@ -427,12 +724,88 @@ export default function EditorScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   flex: { flex: 1 },
-  loading: { padding: 20, textAlign: 'center', marginTop: 40, fontSize: 16 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
     paddingBottom: 6,
+  },
+  fallbackHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  fallbackTitle: {
+    flex: 1,
+    fontSize: 16.5,
+    fontWeight: '700',
+  },
+  loadingBox: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+    padding: 24,
+  },
+  loadingText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  recoveryBox: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 28,
+    gap: 12,
+  },
+  recoveryIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  recoveryTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  recoveryMessage: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    maxWidth: 360,
+  },
+  recoveryActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 8,
+  },
+  recoveryBtn: {
+    minWidth: 104,
+    minHeight: 44,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  recoverySecondaryBtn: {
+    minWidth: 112,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  recoveryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   iconBtn: {
     minWidth: 44,
