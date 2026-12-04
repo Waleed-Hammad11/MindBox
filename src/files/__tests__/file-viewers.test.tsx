@@ -6,6 +6,7 @@ import { ThemeProvider } from '../../theme';
 import type { FolderFile } from '../../data/types';
 import { readStoredFileBytes } from '../../data/file-storage';
 import { PptxViewer } from '../PptxViewer';
+import { WordViewer } from '../WordViewer';
 import { XlsxViewer } from '../XlsxViewer';
 import { ImageViewer } from '../ImageViewer';
 import { OfficeFallbackView } from '../OfficeFallbackView';
@@ -145,6 +146,25 @@ function buildMinimalXlsx(): Uint8Array {
   });
 }
 
+function buildMinimalDocx(): Uint8Array {
+  return zipSync({
+    'word/document.xml': strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+      <w:r><w:t>Chapter 1 Overview</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>Smart City architecture specification.</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>`,
+    ),
+  });
+}
+
 function renderWithTheme(ui: React.ReactElement) {
   return render(<ThemeProvider mode="dark">{ui}</ThemeProvider>);
 }
@@ -158,26 +178,110 @@ describe('Office & Media Viewers', () => {
     jest.useRealTimers();
   });
 
-  it('renders PptxViewer slides and zooms cleanly', async () => {
+  it('renders PptxViewer slide canvas, navigates slides, toggles scroll mode, and zooms cleanly', async () => {
+    const origOs = Platform.OS;
+    Platform.OS = 'android';
     mockReadStoredFileBytes.mockResolvedValueOnce(buildMinimalPptx());
 
-    const file = makeFile();
-    const { getByText, getByLabelText } = await renderWithTheme(
-      <PptxViewer file={file} />,
+    try {
+      const file = makeFile();
+      const { getByText, getByLabelText, getByTestId } = await renderWithTheme(
+        <PptxViewer file={file} />,
+      );
+
+      expect(mockReadStoredFileBytes).toHaveBeenCalledWith(file.localUri);
+      await waitFor(
+        () => {
+          expect(getByText('Slide 1 / 2')).toBeTruthy();
+          expect(getByTestId('mock-webview-html').props.children).toContain(
+            'Intro Slide',
+          );
+        },
+        { timeout: 4000 },
+      );
+
+      await fireEvent.press(getByLabelText('Next slide'));
+      expect(getByText('Slide 2 / 2')).toBeTruthy();
+      expect(getByTestId('mock-webview-html').props.children).toContain(
+        'Second Slide',
+      );
+
+      await fireEvent.press(getByLabelText('Zoom in'));
+      expect(getByText('125%')).toBeTruthy();
+
+      await fireEvent.press(getByLabelText('Switch to scroll view'));
+      const scrollHtml = getByTestId('mock-webview-html').props.children as string;
+      expect(scrollHtml).toContain('Intro Slide');
+      expect(scrollHtml).toContain('Second Slide');
+    } finally {
+      Platform.OS = origOs;
+    }
+  });
+
+  it('renders WordViewer docx content, toggles theme mode, zooms, and opens outline', async () => {
+    const origOs = Platform.OS;
+    Platform.OS = 'android';
+    mockReadStoredFileBytes.mockResolvedValueOnce(buildMinimalDocx());
+
+    try {
+      const file = makeFile({
+        id: 'docx-1',
+        name: 'Chapters_1-3',
+        fileKind: 'word',
+        extension: '.docx',
+        mimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        localUri: 'file:///mock-docs/chapters.docx',
+      });
+      const { getByText, getByLabelText, getByTestId } = await renderWithTheme(
+        <WordViewer file={file} />,
+      );
+
+      expect(mockReadStoredFileBytes).toHaveBeenCalledWith(file.localUri);
+      await waitFor(
+        () => {
+          const html = getByTestId('mock-webview-html').props.children as string;
+          expect(html).toContain('Chapter 1 Overview');
+          expect(html).toContain('Smart City architecture specification.');
+        },
+        { timeout: 4000 },
+      );
+
+      await fireEvent.press(getByLabelText('Zoom in'));
+      expect(getByText('125%')).toBeTruthy();
+
+      await fireEvent.press(getByLabelText('Switch to Theme mode'));
+      await fireEvent.press(getByLabelText('Open document outline'));
+      expect(getByText('Chapter 1 Overview')).toBeTruthy();
+    } finally {
+      Platform.OS = origOs;
+    }
+  });
+
+  it('displays fallback on legacy binary .doc file in WordViewer', async () => {
+    mockReadStoredFileBytes.mockResolvedValueOnce(
+      new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
     );
 
-    expect(mockReadStoredFileBytes).toHaveBeenCalledWith(file.localUri);
+    const { getByText } = await renderWithTheme(
+      <WordViewer
+        file={makeFile({
+          id: 'doc-legacy',
+          name: 'Legacy.doc',
+          fileKind: 'word',
+          extension: '.doc',
+          localUri: 'file:///mock-docs/legacy.doc',
+        })}
+      />,
+    );
+
     await waitFor(
       () => {
-        expect(getByText('Slide 1 / 2')).toBeTruthy();
-        expect(getByText('Intro Slide')).toBeTruthy();
+        expect(getByText('Legacy.doc')).toBeTruthy();
+        expect(getByText('Open with App')).toBeTruthy();
       },
       { timeout: 4000 },
     );
-
-    await fireEvent.press(getByLabelText('Zoom in'));
-    expect(getByText('125%')).toBeTruthy();
-    expect(getByText('Intro Slide')).toBeTruthy();
   });
 
   it('displays fallback on corrupt pptx deck', async () => {

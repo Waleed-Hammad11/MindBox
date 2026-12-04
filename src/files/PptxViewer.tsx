@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,94 +15,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import type { FolderFile } from '../data/types';
 import { openFileWithExternalApp, readStoredFileBytes } from '../data/file-storage';
-import {
-  parsePptxBuffer,
-  type PptxDeck,
-  type PptxSlide,
-  type PptxSlideBlock,
-} from './pptx-parser';
+import { parsePptxBuffer, type PptxDeck, type PptxSlide } from './pptx-parser';
+import { buildPptxDeckHtml, buildPptxSlideHtml } from './pptx-renderer';
 import { OfficeFallbackView } from './OfficeFallbackView';
+import { WebContentFrame } from './WebContentFrame';
 
 interface PptxViewerProps {
   file: FolderFile;
 }
 
-const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 2.0;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
-
-const SlideSeparator = () => <View style={styles.separator} />;
-
-function SlideImage({
-  uri,
-  alt,
-  zoom,
-  fallbackAspect,
-}: {
-  uri: string;
-  alt?: string;
-  zoom: number;
-  fallbackAspect: number;
-}) {
-  const theme = useTheme();
-  const [imgState, setImgState] = useState<{
-    uri: string;
-    naturalAspect: number | null;
-    failed: boolean;
-  }>({ uri: '', naturalAspect: null, failed: false });
-
-  const isCurrent = imgState.uri === uri;
-  const failed = isCurrent ? imgState.failed : false;
-  const naturalAspect = isCurrent ? imgState.naturalAspect : null;
-
-  if (failed) {
-    return (
-      <View
-        style={[
-          styles.imageFallback,
-          { backgroundColor: theme.panel3, borderColor: theme.border },
-        ]}
-      >
-        <Feather name="image" size={18} color={theme.muted} />
-        <Text style={[styles.imageFallbackText, { color: theme.muted }]}>
-          {alt || 'Image unavailable'}
-        </Text>
-      </View>
-    );
-  }
-
-  const ratio =
-    naturalAspect && naturalAspect > 0 ? naturalAspect : fallbackAspect;
-
-  return (
-    <Image
-      source={{ uri }}
-      accessibilityLabel={alt ?? 'Slide image'}
-      resizeMode="contain"
-      onLoad={(e) => {
-        const src = e.nativeEvent?.source;
-        if (src && src.width > 0 && src.height > 0) {
-          setImgState({
-            uri,
-            naturalAspect: src.width / src.height,
-            failed: false,
-          });
-        }
-      }}
-      onError={() =>
-        setImgState({ uri, naturalAspect: null, failed: true })
-      }
-      style={[
-        styles.slideImage,
-        {
-          aspectRatio: ratio,
-          maxHeight: Math.round(420 * zoom),
-          backgroundColor: theme.panel3,
-        },
-      ]}
-    />
-  );
-}
 
 function PptxViewerInner({ file }: PptxViewerProps) {
   const theme = useTheme();
@@ -117,10 +40,15 @@ function PptxViewerInner({ file }: PptxViewerProps) {
     deck: PptxDeck | null;
     error: string | null;
   }>({ key: '', deck: null, error: null });
-  const [zoom, setZoom] = useState(1);
-  const [showNotes, setShowNotes] = useState(true);
-  const [currentSlide, setCurrentSlide] = useState(1);
 
+  const [currentSlide, setCurrentSlide] = useState(1);
+  const [viewMode, setViewMode] = useState<'slide' | 'scroll'>('slide');
+  const [zoom, setZoom] = useState(1);
+  const [showNotes, setShowNotes] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
+
+  const filmstripRef = useRef<FlatList<PptxSlide>>(null);
   const fileNameRef = useRef(file.name);
   useEffect(() => {
     fileNameRef.current = file.name;
@@ -188,209 +116,92 @@ function PptxViewerInner({ file }: PptxViewerProps) {
   const deck = isCurrent ? loadState.deck : null;
   const error = isCurrent ? loadState.error : null;
 
+  const totalSlides = deck?.slides.length ?? 0;
+  const clampedSlide = totalSlides > 0 ? Math.max(1, Math.min(totalSlides, currentSlide)) : 1;
+  const activeSlide = deck?.slides[clampedSlide - 1];
+
   const hasAnyNotes = useMemo(
     () => Boolean(deck?.slides.some((s) => Boolean(s.notes))),
     [deck],
   );
 
-  const viewabilityConfig = useMemo(
-    () => ({ viewAreaCoveragePercentThreshold: 35 }),
-    [],
-  );
-  const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: { item?: unknown }[] }) => {
-      const first = viewableItems[0]?.item as PptxSlide | undefined;
-      if (first?.index) {
-        setCurrentSlide(first.index);
-      }
+  const goToSlide = useCallback(
+    (nextIndex: number) => {
+      if (totalSlides === 0) return;
+      const target = Math.max(1, Math.min(totalSlides, nextIndex));
+      setCurrentSlide(target);
+      filmstripRef.current?.scrollToIndex({
+        index: target - 1,
+        animated: true,
+        viewPosition: 0.5,
+      });
     },
-    [],
+    [totalSlides],
   );
 
-  const horizontalPadding = Math.max(12, insets.left, insets.right);
-  const availableWidth = Math.max(240, windowWidth - horizontalPadding * 2);
-  const baseCardWidth = Math.min(availableWidth, 760);
-  const cardWidth = Math.round(baseCardWidth * zoom);
-  const aspectRatio =
-    deck?.aspectRatio && deck.aspectRatio > 0 ? deck.aspectRatio : 16 / 9;
-  const minCardHeight = Math.max(180, Math.round(cardWidth / aspectRatio));
+  const horizontalPadding = Math.max(10, insets.left, insets.right);
+  const availW = stageSize?.width ?? Math.max(240, windowWidth);
+  const availH = stageSize?.height ?? Math.max(200, windowHeight * 0.65);
 
-  const renderBlock = useCallback(
-    (block: PptxSlideBlock, idx: number) => {
-      if (block.type === 'heading') {
-        return (
-          <Text
-            key={idx}
-            style={[
-              styles.slideHeading,
-              { color: theme.h2, fontSize: Math.round(19 * zoom) },
-            ]}
-          >
-            {block.text}
-          </Text>
-        );
-      }
-      if (block.type === 'paragraph') {
-        return (
-          <Text
-            key={idx}
-            style={[
-              styles.slideParagraph,
-              { color: theme.text, fontSize: Math.round(14.5 * zoom) },
-            ]}
-          >
-            {block.text}
-          </Text>
-        );
-      }
-      if (block.type === 'bullet') {
-        const indent = Math.min(4, block.level) * Math.round(14 * zoom);
-        return (
-          <View key={idx} style={[styles.bulletRow, { paddingStart: indent }]}>
-            <Text
-              style={[
-                styles.bulletDot,
-                { color: theme.accent, fontSize: Math.round(14.5 * zoom) },
-              ]}
-            >
-              {block.level > 0 ? '◦' : '•'}
-            </Text>
-            <Text
-              style={[
-                styles.bulletText,
-                { color: theme.text, fontSize: Math.round(14 * zoom) },
-              ]}
-            >
-              {block.text}
-            </Text>
-          </View>
-        );
-      }
-      if (block.type === 'table') {
-        return (
-          <ScrollView
-            key={idx}
-            horizontal
-            showsHorizontalScrollIndicator
-            style={[styles.tableWrap, { borderColor: theme.border }]}
-          >
-            <View>
-              {block.rows.map((row, rIdx) => (
-                <View
-                  key={rIdx}
-                  style={[
-                    styles.tableRow,
-                    {
-                      backgroundColor:
-                        rIdx === 0
-                          ? theme.panel
-                          : rIdx % 2 === 1
-                            ? theme.surface
-                            : theme.panel3,
-                      borderBottomColor: theme.border,
-                    },
-                  ]}
-                >
-                  {row.map((cell, cIdx) => (
-                    <Text
-                      key={cIdx}
-                      style={[
-                        styles.tableCell,
-                        {
-                          color: rIdx === 0 ? theme.h4 : theme.text,
-                          fontWeight: rIdx === 0 ? '700' : '400',
-                          borderRightColor: theme.border,
-                          fontSize: Math.round(12.5 * zoom),
-                        },
-                      ]}
-                    >
-                      {cell}
-                    </Text>
-                  ))}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        );
-      }
-      return (
-        <SlideImage
-          key={idx}
-          uri={block.uri}
-          alt={block.alt}
-          zoom={zoom}
-          fallbackAspect={aspectRatio}
-        />
-      );
-    },
-    [aspectRatio, theme, zoom],
-  );
+  const effectiveScale = useMemo(() => {
+    if (!deck) return 1;
+    const sw = deck.slideWidthPt > 0 ? deck.slideWidthPt : 720;
+    const sh = deck.slideHeightPt > 0 ? deck.slideHeightPt : 405;
+    const pad = 24;
+    const usableW = Math.max(160, availW - pad);
+    const usableH = Math.max(120, availH - pad);
+    const fitScale =
+      viewMode === 'slide'
+        ? Math.min(usableW / sw, usableH / sh)
+        : usableW / sw;
+    return Math.max(0.15, fitScale * zoom);
+  }, [availH, availW, deck, viewMode, zoom]);
 
-  const renderSlide = useCallback(
+  const html = useMemo(() => {
+    if (!deck) return '';
+    const options = { scale: effectiveScale, stageBg: theme.background };
+    return viewMode === 'slide'
+      ? buildPptxSlideHtml(deck, clampedSlide - 1, options)
+      : buildPptxDeckHtml(deck, options);
+  }, [clampedSlide, deck, effectiveScale, theme.background, viewMode]);
+
+  const renderFilmstripItem = useCallback(
     ({ item }: { item: PptxSlide }) => {
-      const isZoomedWide = cardWidth > availableWidth;
+      const selected = item.index === clampedSlide;
       return (
-        <ScrollView
-          horizontal
-          scrollEnabled={isZoomedWide}
-          showsHorizontalScrollIndicator={isZoomedWide}
-          contentContainerStyle={[
-            styles.zoomScrollContent,
-            !isZoomedWide && styles.slideCenterGrow,
+        <TouchableOpacity
+          onPress={() => goToSlide(item.index)}
+          accessibilityRole="button"
+          accessibilityLabel={`Jump to slide ${item.index}`}
+          accessibilityState={{ selected }}
+          style={[
+            styles.thumbCard,
+            {
+              backgroundColor: selected ? theme.accentSoft : theme.surface,
+              borderColor: selected ? theme.h2 : theme.border,
+            },
           ]}
         >
-          <View
+          <Text
             style={[
-              styles.slideCard,
-              {
-                width: cardWidth,
-                minHeight: minCardHeight,
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-              },
+              styles.thumbIndex,
+              { color: selected ? theme.h2 : theme.muted },
             ]}
           >
-            <View style={styles.slideHeader}>
-              <Text style={[styles.slideNumBadge, { color: theme.muted }]}>
-                Slide {item.index}
-              </Text>
-            </View>
-
-            {item.blocks.length === 0 ? (
-              <Text style={[styles.emptySlideText, { color: theme.muted }]}>
-                No text or media on this slide.
-              </Text>
-            ) : (
-              <View style={styles.blocksWrap}>
-                {item.blocks.map((block, idx) => renderBlock(block, idx))}
-              </View>
-            )}
-
-            {showNotes && item.notes ? (
-              <View
-                style={[
-                  styles.notesBox,
-                  { backgroundColor: theme.panel2, borderColor: theme.border },
-                ]}
-              >
-                <Text style={[styles.notesLabel, { color: theme.h4 }]}>
-                  Speaker Notes
-                </Text>
-                <Text
-                  style={[
-                    styles.notesText,
-                    { color: theme.muted, fontSize: Math.round(13 * zoom) },
-                  ]}
-                >
-                  {item.notes}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        </ScrollView>
+            Slide {item.index}
+          </Text>
+          {item.title ? (
+            <Text
+              numberOfLines={1}
+              style={[styles.thumbTitle, { color: theme.text }]}
+            >
+              {item.title}
+            </Text>
+          ) : null}
+        </TouchableOpacity>
       );
     },
-    [availableWidth, cardWidth, minCardHeight, renderBlock, showNotes, theme, zoom],
+    [clampedSlide, goToSlide, theme.accentSoft, theme.border, theme.h2, theme.muted, theme.surface, theme.text],
   );
 
   if (error) {
@@ -420,7 +231,7 @@ function PptxViewerInner({ file }: PptxViewerProps) {
       <View
         style={[
           styles.toolbar,
-          isLandscape && styles.toolbarCompact,
+          (isLandscape || isFullscreen) && styles.toolbarCompact,
           {
             backgroundColor: theme.panel2,
             borderBottomColor: theme.border,
@@ -429,11 +240,76 @@ function PptxViewerInner({ file }: PptxViewerProps) {
           },
         ]}
       >
-        <Text style={[styles.slideCounter, { color: theme.text }]}>
-          Slide {currentSlide} / {deck.slides.length}
-        </Text>
+        <View style={styles.navGroup}>
+          {viewMode === 'slide' ? (
+            <TouchableOpacity
+              style={[styles.toolBtn, { borderColor: theme.border }]}
+              onPress={() => goToSlide(clampedSlide - 1)}
+              disabled={clampedSlide <= 1}
+              accessibilityRole="button"
+              accessibilityLabel="Previous slide"
+            >
+              <Feather
+                name="chevron-left"
+                size={18}
+                color={clampedSlide <= 1 ? theme.muted : theme.text}
+              />
+            </TouchableOpacity>
+          ) : null}
+
+          <Text style={[styles.slideCounter, { color: theme.text }]}>
+            Slide {clampedSlide} / {totalSlides}
+          </Text>
+
+          {viewMode === 'slide' ? (
+            <TouchableOpacity
+              style={[styles.toolBtn, { borderColor: theme.border }]}
+              onPress={() => goToSlide(clampedSlide + 1)}
+              disabled={clampedSlide >= totalSlides}
+              accessibilityRole="button"
+              accessibilityLabel="Next slide"
+            >
+              <Feather
+                name="chevron-right"
+                size={18}
+                color={clampedSlide >= totalSlides ? theme.muted : theme.text}
+              />
+            </TouchableOpacity>
+          ) : null}
+        </View>
 
         <View style={styles.toolbarActions}>
+          <TouchableOpacity
+            style={[
+              styles.toolTextBtn,
+              {
+                borderColor: theme.border,
+                backgroundColor: viewMode === 'scroll' ? theme.accentSoft : 'transparent',
+              },
+            ]}
+            onPress={() =>
+              setViewMode((m) => (m === 'slide' ? 'scroll' : 'slide'))
+            }
+            accessibilityRole="button"
+            accessibilityLabel={
+              viewMode === 'slide' ? 'Switch to scroll view' : 'Switch to slide view'
+            }
+          >
+            <Feather
+              name={viewMode === 'slide' ? 'layers' : 'square'}
+              size={15}
+              color={viewMode === 'scroll' ? theme.h2 : theme.text}
+            />
+            <Text
+              style={[
+                styles.toolText,
+                { color: viewMode === 'scroll' ? theme.h2 : theme.text },
+              ]}
+            >
+              {viewMode === 'slide' ? 'Slide' : 'Scroll'}
+            </Text>
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={[styles.toolBtn, { borderColor: theme.border }]}
             onPress={() =>
@@ -450,9 +326,16 @@ function PptxViewerInner({ file }: PptxViewerProps) {
             />
           </TouchableOpacity>
 
-          <Text style={[styles.zoomLabel, { color: theme.muted }]}>
-            {Math.round(zoom * 100)}%
-          </Text>
+          <TouchableOpacity
+            style={[styles.toolTextBtn, { borderColor: theme.border }]}
+            onPress={() => setZoom(1)}
+            accessibilityRole="button"
+            accessibilityLabel="Fit slide to screen"
+          >
+            <Text style={[styles.toolText, { color: theme.text }]}>
+              {zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}
+            </Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.toolBtn, { borderColor: theme.border }]}
@@ -470,7 +353,7 @@ function PptxViewerInner({ file }: PptxViewerProps) {
             />
           </TouchableOpacity>
 
-          {hasAnyNotes ? (
+          {hasAnyNotes && !isFullscreen ? (
             <TouchableOpacity
               style={[
                 styles.toolTextBtn,
@@ -501,32 +384,120 @@ function PptxViewerInner({ file }: PptxViewerProps) {
           ) : null}
 
           <TouchableOpacity
-            style={[styles.toolTextBtn, { borderColor: theme.border }]}
-            onPress={handleOpenExternal}
+            style={[
+              styles.toolBtn,
+              {
+                borderColor: isFullscreen ? theme.h2 : theme.border,
+                backgroundColor: isFullscreen ? theme.accentSoft : 'transparent',
+              },
+            ]}
+            onPress={() => setIsFullscreen((f) => !f)}
             accessibilityRole="button"
-            accessibilityLabel="Open with external app"
+            accessibilityState={{ selected: isFullscreen }}
+            accessibilityLabel={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
           >
-            <Feather name="external-link" size={15} color={theme.text} />
-            <Text style={[styles.toolText, { color: theme.text }]}>Open App</Text>
+            <Feather
+              name={isFullscreen ? 'minimize-2' : 'maximize-2'}
+              size={16}
+              color={isFullscreen ? theme.h2 : theme.text}
+            />
           </TouchableOpacity>
+
+          {!isFullscreen ? (
+            <TouchableOpacity
+              style={[styles.toolTextBtn, { borderColor: theme.border }]}
+              onPress={handleOpenExternal}
+              accessibilityRole="button"
+              accessibilityLabel="Open with external app"
+            >
+              <Feather name="external-link" size={15} color={theme.text} />
+              <Text style={[styles.toolText, { color: theme.text }]}>Open App</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
-      <FlatList
-        data={deck.slides}
-        keyExtractor={(item) => String(item.index)}
-        renderItem={renderSlide}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingLeft: horizontalPadding, paddingRight: horizontalPadding },
-        ]}
-        ItemSeparatorComponent={SlideSeparator}
-        viewabilityConfig={viewabilityConfig}
-        onViewableItemsChanged={onViewableItemsChanged}
-        initialNumToRender={4}
-        maxToRenderPerBatch={6}
-        windowSize={5}
-      />
+      <View
+        style={styles.stageContainer}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          if (width > 0 && height > 0) {
+            setStageSize((prev) =>
+              prev && prev.width === width && prev.height === height
+                ? prev
+                : { width, height },
+            );
+          }
+        }}
+      >
+        <WebContentFrame
+          html={html}
+          title={deck.title}
+          allowScripts={false}
+          style={styles.webFrame}
+        />
+      </View>
+
+      {showNotes && !isFullscreen && activeSlide?.notes ? (
+        <View
+          style={[
+            styles.notesDrawer,
+            {
+              backgroundColor: theme.panel2,
+              borderTopColor: theme.border,
+              paddingLeft: horizontalPadding,
+              paddingRight: horizontalPadding,
+            },
+          ]}
+        >
+          <View style={styles.notesHeader}>
+            <Text style={[styles.notesLabel, { color: theme.h4 }]}>
+              Speaker Notes — Slide {clampedSlide}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setShowNotes(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close speaker notes"
+            >
+              <Feather name="x" size={16} color={theme.muted} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={styles.notesScroll}>
+            <Text style={[styles.notesText, { color: theme.text }]}>
+              {activeSlide.notes}
+            </Text>
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {viewMode === 'slide' && !isFullscreen && totalSlides > 1 ? (
+        <View
+          style={[
+            styles.filmstripBar,
+            {
+              backgroundColor: theme.panel2,
+              borderTopColor: theme.border,
+              paddingBottom: Math.max(8, insets.bottom),
+            },
+          ]}
+        >
+          <FlatList
+            ref={filmstripRef}
+            data={deck.slides}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyExtractor={(item) => String(item.index)}
+            renderItem={renderFilmstripItem}
+            contentContainerStyle={[
+              styles.filmstripContent,
+              { paddingLeft: horizontalPadding, paddingRight: horizontalPadding },
+            ]}
+            onScrollToIndexFailed={() => {
+              // Ignore out-of-range scroll during initial layout
+            }}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -557,12 +528,19 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   toolbarCompact: {
-    paddingVertical: 6,
+    paddingVertical: 4,
+    gap: 6,
+  },
+  navGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   slideCounter: {
     fontSize: 13,
     fontWeight: '700',
+    minWidth: 72,
+    textAlign: 'center',
   },
   toolbarActions: {
     flexDirection: 'row',
@@ -571,27 +549,21 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   toolBtn: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 40,
+    minHeight: 40,
     borderRadius: 8,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  zoomLabel: {
-    fontSize: 12.5,
-    minWidth: 40,
-    textAlign: 'center',
-    fontWeight: '600',
-  },
   toolTextBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    minWidth: 44,
-    minHeight: 44,
+    gap: 5,
+    paddingHorizontal: 10,
+    minWidth: 40,
+    minHeight: 40,
     borderRadius: 8,
     borderWidth: 1,
   },
@@ -599,113 +571,58 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '600',
   },
-  listContent: {
-    paddingVertical: 16,
+  stageContainer: {
+    flex: 1,
   },
-  separator: { height: 16 },
-  zoomScrollContent: {
-    paddingBottom: 4,
+  webFrame: {
+    flex: 1,
   },
-  slideCenterGrow: {
-    flexGrow: 1,
-    justifyContent: 'center',
+  notesDrawer: {
+    maxHeight: 150,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 8,
   },
-  slideCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 18,
-    justifyContent: 'flex-start',
-  },
-  slideHeader: {
+  notesHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
-  },
-  slideNumBadge: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  blocksWrap: {
-    gap: 8,
-  },
-  slideHeading: {
-    fontWeight: '700',
-    lineHeight: 26,
     marginBottom: 4,
-  },
-  slideParagraph: {
-    lineHeight: 21,
-  },
-  bulletRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  bulletDot: {
-    fontWeight: '700',
-    lineHeight: 21,
-  },
-  bulletText: {
-    flex: 1,
-    lineHeight: 21,
-  },
-  tableWrap: {
-    borderWidth: 1,
-    borderRadius: 8,
-    marginVertical: 4,
-  },
-  tableRow: {
-    flexDirection: 'row',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tableCell: {
-    minWidth: 96,
-    maxWidth: 220,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRightWidth: StyleSheet.hairlineWidth,
-  },
-  slideImage: {
-    width: '100%',
-    borderRadius: 8,
-    marginVertical: 4,
-  },
-  imageFallback: {
-    width: '100%',
-    minHeight: 72,
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    padding: 12,
-    marginVertical: 4,
-  },
-  imageFallbackText: {
-    fontSize: 12.5,
-  },
-  emptySlideText: {
-    fontSize: 13,
-    fontStyle: 'italic',
-  },
-  notesBox: {
-    marginTop: 14,
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
   },
   notesLabel: {
     fontSize: 11.5,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
-    marginBottom: 4,
+  },
+  notesScroll: {
+    maxHeight: 110,
   },
   notesText: {
+    fontSize: 13,
     lineHeight: 19,
+  },
+  filmstripBar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+  },
+  filmstripContent: {
+    gap: 8,
+  },
+  thumbCard: {
+    minWidth: 84,
+    maxWidth: 140,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    justifyContent: 'center',
+  },
+  thumbIndex: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  thumbTitle: {
+    fontSize: 11,
+    marginTop: 2,
   },
 });

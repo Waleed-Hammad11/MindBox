@@ -33,6 +33,7 @@ import { ImageViewer } from '../../src/files/ImageViewer';
 import { DataFileViewer } from '../../src/files/DataFileViewer';
 import { OfficeFileCard } from '../../src/files/OfficeFileCard';
 import { PptxViewer } from '../../src/files/PptxViewer';
+import { WordViewer } from '../../src/files/WordViewer';
 import { XlsxViewer } from '../../src/files/XlsxViewer';
 
 const EMPTY_EXCLUDE_IDS: string[] = [];
@@ -256,6 +257,9 @@ export default function FileViewerScreen() {
     }
     if (file.fileKind === 'powerpoint') {
       return <PptxViewer file={file} />;
+    }
+    if (file.fileKind === 'word') {
+      return <WordViewer file={file} />;
     }
     if (file.fileKind === 'excel') {
       return <XlsxViewer file={file} />;
