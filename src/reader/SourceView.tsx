@@ -79,10 +79,6 @@ export interface SourceAnalysisResult {
   chunks: SourceChunk[];
 }
 
-/**
- * Computes source metadata and newline-delimited chunks in a single pass
- * without mutating or truncating any line.
- */
 export function analyzeAndChunkSource(content: string): SourceAnalysisResult {
   if (!content) {
     return {
@@ -165,10 +161,6 @@ export function analyzeSourceContent(content: string): SourceMetadata {
   return analyzeAndChunkSource(content).meta;
 }
 
-/**
- * Splits raw source strictly on newline boundaries into virtualizable chunks
- * without mutating or truncating any line.
- */
 export function buildSourceChunks(content: string): SourceChunk[] {
   return analyzeAndChunkSource(content).chunks;
 }

@@ -58,10 +58,7 @@ export function buildCollectHeadingsScript(selector: string): string {
   }`;
 }
 
-/**
- * Generates the app-owned JavaScript executed inside the Reader WebView.
- * Note: User HTML is sanitized before injection; this is the only script allowed.
- */
+// user HTML is sanitized before injection
 export function buildReaderScript(
   initialScrollRatio = 0,
   initialHighlightsJson = '[]',

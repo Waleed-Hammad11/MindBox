@@ -85,10 +85,6 @@ const DEFAULT_MIME_BY_EXT: Record<string, string> = {
   '.zip': 'application/zip',
 };
 
-/**
- * Computes the exact UTF-8 byte length of a string (using TextEncoder when available,
- * with a surrogate-pair-aware codepoint fallback).
- */
 export function getUtf8ByteLength(text: string): number {
   if (typeof TextEncoder !== 'undefined') {
     return new TextEncoder().encode(text).length;
@@ -213,11 +209,6 @@ function classifyByExtension(
   return null;
 }
 
-/**
- * Classifies an imported/shared file into either an editable Note (Markdown/HTML)
- * or an attachment FolderFile (PDF, Image, Word, PowerPoint, Excel, Data, Other).
- * Explicit known extensions take precedence over ambiguous MIME types (e.g. text/html).
- */
 export function classifyFile(
   fileName: string,
   mimeType?: string | null,
@@ -382,10 +373,6 @@ function positiveByteSize(value?: number | null): number | undefined {
     : undefined;
 }
 
-/**
- * Copies a picked or shared binary file into MindBox's permanent app storage
- * (Paths.document/mindbox-files on native, IndexedDB on Web).
- */
 export async function persistAttachmentFile(
   params: PersistFileParams,
 ): Promise<PersistedFileInfo> {
@@ -592,10 +579,6 @@ function cleanupPdfThumbnailCache(localUri: string): void {
   }
 }
 
-/**
- * Deletes a stored attachment file from local device storage or Web IndexedDB,
- * and cleans up any rendered PDF thumbnail cache pages for deleted PDFs.
- */
 export async function deleteStoredFile(
   localUri: string,
   fileKind?: FileKind,
@@ -621,10 +604,6 @@ export async function deleteStoredFile(
   }
 }
 
-/**
- * Removes orphaned files in `Paths.document/mindbox-files` that are no longer
- * referenced by any row in the `files` table (e.g. after a crash between DB delete and file delete).
- */
 export async function reconcileOrphanedStoredFiles(
   activeUris: Set<string>,
 ): Promise<void> {
@@ -673,9 +652,6 @@ export function isAppCacheUri(uri: string | null | undefined): boolean {
   return normalized.includes('/cache/') || normalized.includes('/DocumentPicker/');
 }
 
-/**
- * Cleans up a temporary picked/shared cache file on native or revokes a blob URL on Web.
- */
 export function cleanupTempCacheUri(uri: string | null | undefined): void {
   if (!uri) return;
   if (Platform.OS === 'web') {
@@ -726,9 +702,6 @@ function sweepStaleDir(dirName: string, maxAgeMs: number): void {
   }
 }
 
-/**
- * Non-blocking startup cleanup sweeping stale share/picker/PDF cache files.
- */
 export async function cleanupStaleCaches(): Promise<void> {
   if (Platform.OS === 'web') return;
   sweepStaleDir('mindbox-share', STALE_CACHE_MAX_AGE_MS);
@@ -737,10 +710,6 @@ export async function cleanupStaleCaches(): Promise<void> {
   sweepStaleDir('mindbox-pdf-pages', STALE_PDF_CACHE_MAX_AGE_MS);
 }
 
-/**
- * Reads UTF-8 text from a stored text/CSV/JSON attachment file across Web & Native,
- * enforcing the 10 MB text preview limit.
- */
 export async function readStoredFileText(
   localUri: string,
   maxBytes: number = MAX_TEXT_FILE_BYTES,
@@ -818,10 +787,6 @@ function formatMaxMbError(maxBytes: number): string {
   return `File is too large to preview in-app (maximum ${mb} MB).`;
 }
 
-/**
- * Reads raw binary bytes from a stored attachment file across Web & Native,
- * enforcing `maxBytes` (default 25 MB) before loading into memory.
- */
 export async function readStoredFileBytes(
   localUri: string,
   maxBytes: number = DEFAULT_MAX_BINARY_PREVIEW_BYTES,
@@ -878,9 +843,6 @@ export async function readStoredFileBytes(
   return bytes;
 }
 
-/**
- * Creates a Web Object URL for a stored file blob (remember to revoke on unmount).
- */
 export async function createWebBlobUrl(file: FolderFile): Promise<string | null> {
   if (Platform.OS !== 'web') return file.localUri;
   if (!isWebIdbUri(file.localUri)) return file.localUri;
@@ -893,10 +855,6 @@ export async function createWebBlobUrl(file: FolderFile): Promise<string | null>
   return URL.createObjectURL(typed);
 }
 
-/**
- * Opens a stored file using the OS default app chooser (Android ACTION_VIEW / iOS QuickLook),
- * falling back to Share sheet or Web download if no direct viewer is registered.
- */
 export async function openFileWithExternalApp(file: FolderFile): Promise<void> {
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
     const blobUrl = await createWebBlobUrl(file);
@@ -932,10 +890,6 @@ export async function openFileWithExternalApp(file: FolderFile): Promise<void> {
   });
 }
 
-/**
- * Shares a stored attachment file directly to WhatsApp, Telegram, or the native share sheet
- * (or Web Share / download on Web) with its original display filename intact.
- */
 export async function shareStoredFile(
   file: FolderFile,
   target?: ShareTarget | null,

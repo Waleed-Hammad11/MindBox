@@ -30,9 +30,6 @@ function injectScrollReporter(rawHtml: string): string {
   return `${rawHtml}${SCROLL_REPORTER_SCRIPT}`;
 }
 
-/**
- * Unified offline sandboxed HTML viewer for read-only content across Web & Native.
- */
 export function WebContentFrame({
   html,
   title = 'Document Preview',

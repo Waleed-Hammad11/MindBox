@@ -276,7 +276,6 @@ export function ShareSheet({
         return;
       }
 
-      // payload.kind === 'note'
       const activeHighlights = includeHighlights ? noteHighlights : [];
       const filenameBase = sanitizeFilename(payload.note.title);
       if (noteFormat === 'text') {

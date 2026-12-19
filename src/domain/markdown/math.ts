@@ -307,10 +307,6 @@ function renderEnvironment(envName: string, body: string): string {
     .join('');
 }
 
-/**
- * Converts a safe subset of LaTeX math expressions into semantic HTML spans
- * without external fonts or network requests.
- */
 export function renderLatexExpr(latex: string): string {
   let out = '';
   let i = 0;
@@ -505,10 +501,6 @@ export function renderLatexExpr(latex: string): string {
   return out;
 }
 
-/**
- * Renders a plain-text LaTeX expression to Unicode-friendly plain text
- * (used by native comment cards in NotesPanel).
- */
 export function renderLatexToPlainText(latex: string): string {
   const html = renderLatexExpr(latex);
   return html
@@ -650,10 +642,7 @@ function replaceMathDelimiters(
   return replaceInlineDollarMath(out, onInline, isValidExpr);
 }
 
-/**
- * Extracts math expressions BEFORE markdown-it runs so markdown-it does not
- * strip backslashes from \(...\) or \[...\]. Code fences & inline code are preserved.
- */
+// extract math first so markdown-it doesn't strip backslashes
 export function extractMathFromMarkdown(source: string): {
   masked: string;
   renderedSegments: string[];
@@ -717,11 +706,6 @@ function unescapeBasicEntities(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/**
- * Replaces $$...$$, \[...\], \(...\), and $...$ math expressions in HTML while
- * preserving <pre>, <code>, <style>, <svg>, <script>, <template>, comments, block/cell boundaries,
- * and HTML tag attributes untouched, and cleanly restoring inline formatting tags like <b> inside math.
- */
 export function renderMathInHtml(html: string): string {
   const { masked, inlineTags, blocks } = maskHtmlForInlineSyntax(
     html,

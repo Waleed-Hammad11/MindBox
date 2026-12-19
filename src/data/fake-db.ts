@@ -59,7 +59,6 @@ export class FakeDB implements MindBoxDB {
     }
   }
 
-  // ── Folders ──────────────────────────────────────────────
 
   async getFolders(parentId: string | null): Promise<Folder[]> {
     return Array.from(this.folders.values())
@@ -177,7 +176,6 @@ export class FakeDB implements MindBoxDB {
     return { folders, notes, files };
   }
 
-  // ── Notes ────────────────────────────────────────────────
 
   async getNotes(folderId: string | null): Promise<Note[]> {
     return Array.from(this.notes.values())
@@ -249,7 +247,6 @@ export class FakeDB implements MindBoxDB {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  // ── Files ────────────────────────────────────────────────
 
   async getFiles(folderId: string | null): Promise<FolderFile[]> {
     return Array.from(this.files.values())
@@ -307,7 +304,6 @@ export class FakeDB implements MindBoxDB {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  // ── Highlights ───────────────────────────────────────────
 
   async getHighlights(noteId: string): Promise<Highlight[]> {
     return Array.from(this.highlights.values())
@@ -343,7 +339,6 @@ export class FakeDB implements MindBoxDB {
     this.persist();
   }
 
-  // ── Settings ─────────────────────────────────────────────
 
   async getSetting(key: SettingKey): Promise<string | null> {
     return this.settings.get(key) ?? null;

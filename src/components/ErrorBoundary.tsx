@@ -114,10 +114,6 @@ function ErrorFallback({
   );
 }
 
-/**
- * React Error Boundary rendering a themed MindBox recovery card so unexpected
- * render errors never crash the entire workspace without recovery options.
- */
 export class ErrorBoundary extends React.Component<
   ErrorBoundaryProps,
   ErrorBoundaryState

@@ -4,7 +4,6 @@ import { MindBoxDB } from './db-interface';
 import { generateId } from './utils';
 import { deleteStoredFile } from './file-storage';
 
-// ── Row types (snake_case from DB) ─────────────────────────
 
 interface FolderRow {
   id: string;
@@ -57,7 +56,6 @@ interface IdRow {
   id: string;
 }
 
-// ── Mapping helpers ────────────────────────────────────────
 
 function rowToFolder(row: FolderRow): Folder {
   return {
@@ -116,7 +114,6 @@ function escapeLikePattern(query: string): string {
 
 const CURRENT_SCHEMA_VERSION = 1;
 
-// ── SQLiteDB implementation ────────────────────────────────
 
 export class SQLiteDB implements MindBoxDB {
   private db: SQLiteDatabase | null = null;
@@ -232,7 +229,6 @@ export class SQLiteDB implements MindBoxDB {
     }
   }
 
-  // ── Folders ──────────────────────────────────────────────
 
   async getFolders(parentId: string | null): Promise<Folder[]> {
     const db = this.getDb();
@@ -462,7 +458,6 @@ export class SQLiteDB implements MindBoxDB {
     return result;
   }
 
-  // ── Notes ────────────────────────────────────────────────
 
   async getNotes(folderId: string | null): Promise<Note[]> {
     const db = this.getDb();
@@ -597,7 +592,6 @@ export class SQLiteDB implements MindBoxDB {
     return rows.map(rowToNote);
   }
 
-  // ── Files ────────────────────────────────────────────────
 
   async getFiles(folderId: string | null): Promise<FolderFile[]> {
     const db = this.getDb();
@@ -714,7 +708,6 @@ export class SQLiteDB implements MindBoxDB {
     return rows.map(rowToFolderFile);
   }
 
-  // ── Highlights ───────────────────────────────────────────
 
   async getHighlights(noteId: string): Promise<Highlight[]> {
     const db = this.getDb();
@@ -770,7 +763,6 @@ export class SQLiteDB implements MindBoxDB {
     await db.runAsync('DELETE FROM highlights WHERE id = ?', [id]);
   }
 
-  // ── Settings ─────────────────────────────────────────────
 
   async getSetting(key: SettingKey): Promise<string | null> {
     const db = this.getDb();

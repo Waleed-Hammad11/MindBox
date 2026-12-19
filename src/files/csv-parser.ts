@@ -9,9 +9,6 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/**
- * Parses CSV or TSV text into rows of cells, handling quoted fields and escaped quotes ("").
- */
 export function parseDelimitedText(
   raw: string,
   delimiter: ',' | '\t' = ',',
@@ -61,9 +58,6 @@ export function parseDelimitedText(
   return rows.filter((r) => !(r.length === 1 && r[0] === ''));
 }
 
-/**
- * Renders CSV/TSV data into an offline themed HTML table page.
- */
 export function renderCsvToHtml(
   title: string,
   rawText: string,

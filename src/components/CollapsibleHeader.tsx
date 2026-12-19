@@ -15,10 +15,6 @@ interface CollapsibleHeaderProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * Smoothly collapses and expands a header vertically while avoiding clipping
- * when settled in the visible state.
- */
 export function CollapsibleHeader({
   hidden,
   children,

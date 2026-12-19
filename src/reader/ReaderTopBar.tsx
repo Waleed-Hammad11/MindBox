@@ -375,7 +375,6 @@ export function ReaderTopBar({
             ]}
             bounces={false}
           >
-          {/* Text Size Row */}
           <View style={styles.appearanceRow}>
             <View style={styles.appearanceLabelGroup}>
               <Text style={[styles.appearanceLabel, { color: theme.text }]}>
@@ -442,7 +441,6 @@ export function ReaderTopBar({
             </View>
           </View>
 
-          {/* 6-Theme Visual Swatches */}
           <View style={styles.appearanceSection}>
             <Text style={[styles.appearanceLabel, { color: theme.text }]}>
               {isOriginalHtmlMode ? 'App UI Theme' : 'Theme'}
@@ -491,7 +489,6 @@ export function ReaderTopBar({
             </View>
           </View>
 
-          {/* Direction Row */}
           <View style={styles.appearanceSection}>
             <Text style={[styles.appearanceLabel, { color: theme.text }]}>
               Direction
@@ -524,7 +521,6 @@ export function ReaderTopBar({
         </View>
       ) : null}
 
-      {/* Overflow popover menu */}
       <Modal
         visible={menuOpen}
         transparent
@@ -684,7 +680,6 @@ export function ReaderTopBar({
         </View>
       </Modal>
 
-      {/* 6-Theme Picker Bottom Sheet */}
       <Modal
         visible={themePickerOpen}
         transparent
@@ -753,7 +748,6 @@ export function ReaderTopBar({
         </View>
       </Modal>
 
-      {/* Export Sheet */}
       <Modal
         visible={exportOpen}
         transparent

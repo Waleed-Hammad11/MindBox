@@ -30,10 +30,6 @@ function revokeBlobUrl(url: string | null): void {
   }
 }
 
-/**
- * Loads a Web IndexedDB/Object URL for a stored file keyed on `(localUri, mimeType)`,
- * revoking created blob URLs on URI change or unmount and surfacing errors cleanly.
- */
 export function useWebBlobUrl(localUri: string, mimeType: string): WebBlobUrlState {
   const isWeb = Platform.OS === 'web';
   const requestKey = `${localUri}::${mimeType}`;

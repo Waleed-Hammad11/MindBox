@@ -8,9 +8,6 @@ interface NoteNotFoundProps {
   onBackHome: () => void;
 }
 
-/**
- * Fallback view shown when opening a deleted or missing note URL directly.
- */
 export function NoteNotFound({ onBackHome }: NoteNotFoundProps) {
   const theme = useTheme();
 

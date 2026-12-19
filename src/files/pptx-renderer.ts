@@ -337,7 +337,6 @@ function renderElementHtml(el: PptxCanvasElement, uid: string): string {
     return `<svg width="${svgW.toFixed(2)}" height="${svgH.toFixed(2)}" viewBox="0 0 ${svgW.toFixed(2)} ${svgH.toFixed(2)}" style="position:absolute;left:${(el.xPt - pad).toFixed(2)}px;top:${(el.yPt - pad).toFixed(2)}px;overflow:visible;pointer-events:none;${rotCss}">${defs ? `<defs>${defs}</defs>` : ''}<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${color}" stroke-width="${Math.max(0.75, stroke.widthPt).toFixed(2)}"${dash ? ` stroke-dasharray="${dash}"` : ''}${markerStart}${markerEnd}/></svg>`;
   }
 
-  // Table element
   const colGroup = el.colWidthsPt.length > 0
     ? `<colgroup>${el.colWidthsPt.map((w) => `<col style="width:${w.toFixed(2)}px"/>`).join('')}</colgroup>`
     : '';
@@ -431,9 +430,6 @@ function wrapHtmlDocument(bodyHtml: string, stageBg: string): string {
 </html>`;
 }
 
-/**
- * Builds self-contained, XSS-escaped HTML/CSS/SVG for a single slide canvas.
- */
 export function buildPptxSlideHtml(
   deck: PptxDeck,
   slideIndex: number,
@@ -446,9 +442,6 @@ export function buildPptxSlideHtml(
   return wrapHtmlDocument(renderSlideStageHtml(deck, slide, options.scale), options.stageBg);
 }
 
-/**
- * Builds self-contained, XSS-escaped HTML/CSS/SVG for all slides stacked vertically.
- */
 export function buildPptxDeckHtml(
   deck: PptxDeck,
   options: PptxRenderOptions,

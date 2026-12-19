@@ -345,7 +345,6 @@ export function TocPanel({
             </View>
           ) : null}
 
-          {/* Controls row: Depth 1/2/3 + Collapse/Expand all */}
           <View style={[styles.controlsRow, { borderBottomColor: theme.border }]}>
             <View style={styles.depthGroup} accessibilityRole="tablist">
               <Text style={[styles.depthLabel, { color: theme.muted }]}>
