@@ -62,7 +62,7 @@ describe('File import pipeline', () => {
     jest.clearAllMocks();
   });
 
-  it('detects markdown vs html format from filenames, MIME types, and broadened 16KB heuristics', () => {
+  it('detects format from filename, MIME and heuristics', () => {
     expect(detectFormatFromFilename('lecture.md')).toBe('markdown');
     expect(detectFormatFromFilename('notes.markdown')).toBe('markdown');
     expect(detectFormatFromFilename('readme.txt')).toBe('markdown');
@@ -167,7 +167,7 @@ describe('File import pipeline', () => {
     expect(bigRes.isLarge).toBe(true);
   });
 
-  it('rejects multi-byte UTF-8 content exceeding MAX_FILE_BYTES even when JS string length is under 10M', async () => {
+  it('rejects oversized multi-byte UTF-8 files', async () => {
     // 3.5M CJK chars = 3.5M JS string length (< 10M), but 10.5M UTF-8 bytes (> MAX_FILE_BYTES)
     const cjkOverLimit = '你'.repeat(3_500_000);
     expect(cjkOverLimit.length).toBeLessThan(MAX_FILE_BYTES);
@@ -182,7 +182,7 @@ describe('File import pipeline', () => {
     ).rejects.toThrow('too large');
   });
 
-  it('rejects empty or oversized files and checks file:// size before reading', async () => {
+  it('rejects empty or oversized files before reading', async () => {
     await expect(
       importFileContent(db, {
         content: '   \n  ',
@@ -240,7 +240,7 @@ describe('File import pipeline', () => {
     expect(File).toHaveBeenCalled();
   });
 
-  it('handles canceled and successful document picker flows and cleans up temp cache', async () => {
+  it('handles picker cancel and success, cleans temp cache', async () => {
     const mockedPick = DocumentPicker.getDocumentAsync as jest.Mock;
     mockedPick.mockResolvedValueOnce({ canceled: true, assets: null });
 
@@ -270,7 +270,7 @@ describe('File import pipeline', () => {
     expect(mockDelete).toHaveBeenCalledTimes(1);
   });
 
-  it('batch-imports mixed Markdown notes and PDF/Office/Image attachments into a folder', async () => {
+  it('imports mixed notes and attachments into a folder', async () => {
     const folder = await db.createFolder('Biology', null);
     const mockedPick = DocumentPicker.getDocumentAsync as jest.Mock;
     mockedPick.mockResolvedValueOnce({
@@ -316,7 +316,7 @@ describe('File import pipeline', () => {
     expect(mockDelete).toHaveBeenCalledTimes(3);
   });
 
-  it('recovers readable titles only for opaque UUID or generic filenames and preserves real names verbatim', async () => {
+  it('recovers titles only for opaque or generic filenames', async () => {
     expect(
       isOpaqueUuidFilename('9ee718c6-5f8f-4dc3-a412-728812345678.md'),
     ).toBe(true);
@@ -350,7 +350,7 @@ describe('File import pipeline', () => {
     expect(realHtml.note.title).toBe('Algorithm Notes');
   });
 
-  it('uses inspectContentUri in pickAndImportFiles on Android when asset.name is an opaque UUID', async () => {
+  it('uses inspectContentUri on Android for opaque UUID names', async () => {
     const originalOS = Platform.OS;
     const originalNative = NativeModules.MindBoxShareIntent;
     const inspectMock = jest.fn().mockResolvedValue({

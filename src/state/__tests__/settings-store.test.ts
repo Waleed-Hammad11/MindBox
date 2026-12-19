@@ -54,7 +54,7 @@ describe('useSettingsStore', () => {
     });
   });
 
-  it('clamps persisted font size to [70, 220] and ignores invalid persisted values', async () => {
+  it('clamps persisted font size, ignores invalid values', async () => {
     await mockDb.setSetting('theme', 'invalid-theme');
     await mockDb.setSetting('font_size', '20');
     await mockDb.setSetting('direction', 'diagonal');
@@ -98,7 +98,7 @@ describe('useSettingsStore', () => {
     expect(await mockDb.getSetting('font_size')).toBe('70');
   });
 
-  it('rolls back setTheme, setFontSize, and setDirection cleanly on storage failure', async () => {
+  it('rolls back settings on storage failure', async () => {
     await useSettingsStore.getState().setTheme('nord');
     await useSettingsStore.getState().setFontSize(125);
     await useSettingsStore.getState().setDirection('rtl');
@@ -117,7 +117,7 @@ describe('useSettingsStore', () => {
     expect(useSettingsStore.getState().direction).toBe('rtl');
   });
 
-  it('does not overwrite a newer setting update when an earlier write fails late', async () => {
+  it('late failed write does not overwrite newer setting', async () => {
     const firstWrite = createDeferred<void>();
     const originalSetSetting = mockDb.setSetting.bind(mockDb);
     let call = 0;

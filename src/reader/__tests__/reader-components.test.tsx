@@ -99,7 +99,7 @@ describe('ReaderTopBar', () => {
     };
   }
 
-  it('renders [ Original | Source ] without Reading tab for interactive HTML notes and hides 0-highlight pill', async () => {
+  it('interactive HTML: Original/Source tabs, no Reading', async () => {
     const { getByText, queryByText, queryByLabelText } = await renderWithTheme(
       <ReaderTopBar
         {...makeProps({
@@ -146,7 +146,7 @@ describe('ReaderTopBar', () => {
     expect(getByLabelText('Open highlights panel')).toBeTruthy();
   });
 
-  it('reflects htmlMode === "reader" on legacy HTML notes with Reading, Original, and Source tabs', async () => {
+  it('legacy HTML notes get all three tabs', async () => {
     const { getByText, getAllByRole } = await renderWithTheme(
       <ReaderTopBar
         {...makeProps({
@@ -210,7 +210,7 @@ describe('SourceView', () => {
     jest.useRealTimers();
   });
 
-  it('splits a 30_000-char single line into multiple sub-line chunks and renders Long line badge', async () => {
+  it('splits very long single lines into chunks', async () => {
     const longLine = 'x'.repeat(30_000);
     const { meta, chunks } = analyzeAndChunkSource(longLine);
 
@@ -247,7 +247,7 @@ describe('SourceView', () => {
     ).toEqual({ checked: true });
   });
 
-  it('waits for Clipboard.setStringAsync resolution and does not show Copied on failure', async () => {
+  it('no Copied toast when clipboard write fails', async () => {
     const setStringMock = Clipboard.setStringAsync as jest.MockedFunction<
       typeof Clipboard.setStringAsync
     >;
@@ -331,7 +331,7 @@ describe('TocPanel', () => {
     expect(duplicateKeyLogged).toBe(false);
   });
 
-  it('filters headings by depth 1/2/3, collapses/expands sections, and invokes select callback', async () => {
+  it('filters TOC by depth, collapses, selects heading', async () => {
     const onSelectHeading = jest.fn();
     const onClose = jest.fn();
     const headings: TocHeading[] = [
@@ -418,7 +418,7 @@ describe('ReaderWebView', () => {
     expect(injected).not.toContain('\u2029');
   });
 
-  it('filters out native messages with mismatched renderId and forwards matching ones', async () => {
+  it('ignores messages with wrong renderId', async () => {
     const onMessage = jest.fn();
     await renderWithTheme(
       <ReaderWebView

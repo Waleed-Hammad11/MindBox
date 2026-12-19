@@ -45,19 +45,11 @@ function stripNonTextBlocks(html: string): string {
   return masked.replace(/\uE002MBXBLK\d+\uE003/g, ' ');
 }
 
-/**
- * Strips HTML tags and non-text blocks (<style>, <svg>, <script>, <template>, comments)
- * while preserving inline adjacency to mirror DOM Text node concatenation (for highlight matching).
- */
 export function stripBodyTags(html: string): string {
   const withoutProtected = stripNonTextBlocks(html);
   return decodeBasicEntities(withoutProtected.replace(HTML_TAG_RE, '')).trim();
 }
 
-/**
- * Extracts readable plain text from HTML by separating block/cell/line-break boundaries
- * with spaces so adjacent elements like `<p>First.</p><p>Second.</p>` become `"First. Second."`.
- */
 export function extractReadablePlainText(html: string): string {
   const withoutProtected = stripNonTextBlocks(html);
   const spaced = withoutProtected.replace(BLOCK_BOUNDARY_TAG_RE, ' ');
@@ -66,11 +58,6 @@ export function extractReadablePlainText(html: string): string {
     .trim();
 }
 
-/**
- * Extracts h1-h3 headings from rendered or raw body HTML for the Table of Contents (FR-40),
- * ignoring protected blocks (<style>, <svg>, <pre>, <code>, <script>, <template>, comments)
- * and avoiding `h-N` ID collisions with any existing explicit `id` attributes.
- */
 export function extractTocFromHtml(html: string): TocHeading[] {
   const { masked } = maskHtmlBlocks(html);
   const usedIds = collectExplicitElementIds(masked);
@@ -106,9 +93,6 @@ export function extractTocFromHtml(html: string): TocHeading[] {
   return headings;
 }
 
-/**
- * Builds a 3-level nested heading tree from flat TocHeading entries.
- */
 export function buildTocTree(headings: TocHeading[]): TocTreeNode[] {
   const roots: TocTreeNode[] = [];
   const stack: TocTreeNode[] = [];
@@ -135,10 +119,6 @@ export function buildTocTree(headings: TocHeading[]): TocTreeNode[] {
   return roots;
 }
 
-/**
- * Computes word count, estimated read time, and heading count from already-rendered body HTML
- * (avoids running sanitize/Markdown parsing twice, and can reuse precomputed readable text).
- */
 export function computeNoteStatsFromHtml(
   bodyHtml: string,
   headingsCount?: number,
@@ -164,9 +144,6 @@ export function computeNoteStatsFromHtml(
   return { words, minutes, headings };
 }
 
-/**
- * Computes word count, estimated read time, and heading count for the Reader header.
- */
 export function computeNoteStats(
   note: Pick<Note, 'format' | 'content'>,
 ): NoteStats {
@@ -281,9 +258,6 @@ function findMarkdownHeadingPositions(
   return headingPositions;
 }
 
-/**
- * Extracts a heading's section as Markdown (or cleaned text for HTML notes) for Copy Section.
- */
 export function extractSectionMarkdown(
   note: Pick<Note, 'format' | 'content'>,
   headings: TocHeading[],

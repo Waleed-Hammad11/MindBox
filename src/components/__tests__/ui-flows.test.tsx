@@ -39,7 +39,7 @@ describe('Shared UI Flows, ErrorBoundary & Folder Summary', () => {
     jest.restoreAllMocks();
   });
 
-  it('catches render errors in ErrorBoundary and supports Try Again and Back to Home recovery', async () => {
+  it('ErrorBoundary catches errors and recovers', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     let shouldThrow = true;
     const onGoHome = jest.fn();
@@ -166,7 +166,7 @@ describe('Shared UI Flows, ErrorBoundary & Folder Summary', () => {
     expect(getByText('Rename')).toBeTruthy();
   });
 
-  it('enforces flexGrow: 0 and flexShrink: 0 on Breadcrumb root ScrollView to prevent vertical flex gap', async () => {
+  it('breadcrumb ScrollView has flexGrow 0 and flexShrink 0', async () => {
     const onNavigate = jest.fn();
     const { toJSON, getByLabelText } = await renderWithTheme(
       <Breadcrumb

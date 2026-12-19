@@ -13,9 +13,6 @@ import {
 import type { Theme } from '../theme';
 import { renderNoteToHTML } from '../reader/template';
 
-/**
- * Sanitizes a note title into a safe filename across Android, iOS, and desktop OSes.
- */
 export function sanitizeFilename(title: string): string {
   const cleaned = title
     .trim()
@@ -26,10 +23,6 @@ export function sanitizeFilename(title: string): string {
   return cleaned.length > 0 ? cleaned : 'untitled';
 }
 
-/**
- * Builds exported Markdown including ==highlights== and [^c1] comment footnotes
- * when highlights are present.
- */
 export function buildExportMarkdown(
   note: Pick<Note, 'title' | 'content' | 'format'>,
   highlights: Highlight[] = [],
@@ -65,9 +58,6 @@ export function buildExportMarkdown(
   return content;
 }
 
-/**
- * Formats all highlights and comments of a note as Markdown for the Notes panel Copy button.
- */
 export function buildNotesSummaryMarkdown(
   noteTitle: string,
   highlights: Highlight[],
@@ -83,9 +73,6 @@ export function buildNotesSummaryMarkdown(
   return lines.join('\n');
 }
 
-/**
- * Builds clean readable message text for sharing a note into chat apps (WhatsApp, Telegram, SMS).
- */
 export function buildNoteReadableShareText(
   note: Pick<Note, 'title' | 'content' | 'format'>,
   highlights: Highlight[] = [],
@@ -107,9 +94,6 @@ export function buildNoteReadableShareText(
   return `${title}\n\n${body}`;
 }
 
-/**
- * Shares a note directly as readable message text via WhatsApp, Telegram, or OS Share Sheet.
- */
 export async function shareNoteAsText(
   note: Pick<Note, 'title' | 'content' | 'format'>,
   highlights: Highlight[] = [],
@@ -139,9 +123,6 @@ async function saveAndShareTextFile(
   });
 }
 
-/**
- * FR-70: Copy the note's source text (with optional highlight annotations) to the clipboard.
- */
 export async function copyNoteAsMarkdown(
   note: Pick<Note, 'title' | 'content' | 'format'>,
   highlights: Highlight[] = [],
@@ -156,9 +137,6 @@ export async function copyNoteAsMarkdown(
   }
 }
 
-/**
- * FR-71: Save the note as a `.md` file and open the target app or device share sheet.
- */
 export async function exportNoteAsMarkdown(
   note: Pick<Note, 'title' | 'content' | 'format'>,
   highlights: Highlight[] = [],
@@ -185,9 +163,6 @@ async function resolveNoteForHtmlExport<
     : { ...note, content: resolvedContent };
 }
 
-/**
- * Export a self-contained offline HTML document with theme, highlights, and print styles.
- */
 export async function exportNoteAsHtml(
   note: Pick<Note, 'title' | 'format' | 'content'>,
   theme: Theme,
@@ -216,9 +191,6 @@ export async function exportNoteAsHtml(
   );
 }
 
-/**
- * Export the rendered note as a cleanly named PDF (preserving dark/light theme colors).
- */
 export async function exportNoteAsPdf(
   note: Pick<Note, 'title' | 'format' | 'content'>,
   theme: Theme,

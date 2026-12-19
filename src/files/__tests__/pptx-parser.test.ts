@@ -3,7 +3,7 @@ import { parsePptxBuffer } from '../pptx-parser';
 import { buildPptxDeckHtml, buildPptxSlideHtml } from '../pptx-renderer';
 
 describe('PowerPoint (.pptx / .odp) parser', () => {
-  it('parses slide order, aspect ratio, bullets, tables, images, and speaker notes', () => {
+  it('parses pptx slides, images and notes', () => {
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
     const presentationXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -177,7 +177,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     ]);
   });
 
-  it('throws descriptive errors for legacy .ppt, encrypted, and corrupt files', () => {
+  it('errors clearly on legacy, encrypted, corrupt pptx', () => {
     expect(() =>
       parsePptxBuffer(new Uint8Array([1, 2, 3]), 'old.ppt', '.ppt'),
     ).toThrow(/Legacy \.ppt/i);
@@ -212,7 +212,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     ).toThrow(/corrupt|unsupported/i);
   });
 
-  it('resolves rooted/relative/percent-encoded targets, skips external rels, and matches case-insensitively', () => {
+  it('resolves relative targets, skips external rels', () => {
     const pngA = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
     const pngB = new Uint8Array([137, 80, 78, 71, 5, 6, 7, 8]);
 
@@ -278,7 +278,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     ]);
   });
 
-  it('preserves interleaved spTree order, inline a:r/a:fld/a:br order, and mc:AlternateContent Choice vs Fallback', () => {
+  it('keeps shape and text order, handles AlternateContent', () => {
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
     const presentationXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -352,7 +352,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     ]);
   });
 
-  it('deduplicates repeated identical image paths across multiple slides without exhausting the 8 MB budget', () => {
+  it('dedupes repeated images across slides', () => {
     const threeMbPng = new Uint8Array(3 * 1024 * 1024);
     threeMbPng.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
 
@@ -412,7 +412,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     expect(uris).toEqual([uris[0], uris[0], uris[0], uris[0]]);
   });
 
-  it('rejects ZIP bombs exceeding per-entry (15 MB) and total (50 MB) uncompressed limits', () => {
+  it('rejects ZIP bombs over entry and total limits', () => {
     const hugeXml = new Uint8Array(15 * 1024 * 1024 + 64);
     hugeXml.fill(0x20);
     const singleBomb = zipSync({
@@ -433,7 +433,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     expect(() => parsePptxBuffer(totalBomb, 'bomb-total.pptx', '.pptx')).toThrow(/50 MB/i);
   });
 
-  it('parses ODP slides with mixed headings, paragraphs, images, tables, and grouped frames', () => {
+  it('parses odp slides with mixed content', () => {
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const contentXml = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">
@@ -492,7 +492,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     ]);
   });
 
-  it('resolves theme colors with lumMod, layout/master placeholder inheritance, background, and decorative shapes', () => {
+  it('resolves theme colors and placeholder inheritance', () => {
     const themeXml = `<?xml version="1.0" encoding="UTF-8"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
   <a:themeElements>
@@ -622,7 +622,7 @@ describe('PowerPoint (.pptx / .odp) parser', () => {
     }
   });
 
-  it('extracts p:grpSp affine transforms, a:srcRect crops, table gridSpan/vMerge, and ODP positioned frames', () => {
+  it('extracts transforms, crops and table spans', () => {
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const slideXml = `<?xml version="1.0" encoding="UTF-8"?>
 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">

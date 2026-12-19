@@ -43,9 +43,6 @@ const BASE64_ALPHABET =
 
 const imageDataUriCache = new Map<string, string>();
 
-/**
- * Clears the in-memory Markdown image data-URI LRU cache (for unit tests).
- */
 export function __clearMarkdownImageCacheForTests(): void {
   imageDataUriCache.clear();
 }
@@ -223,11 +220,6 @@ function toDataUri(bytes: Uint8Array, mimeType: string): string {
   return `data:${mimeType};base64,${uint8ToBase64(bytes)}`;
 }
 
-/**
- * Validates and persists raw Markdown image bytes into permanent offline storage
- * (`Paths.document/mindbox-images` on native, IndexedDB on Web), caches the
- * data URI in the in-memory LRU, and returns `mindbox-img://<assetName>`.
- */
 export async function saveMarkdownImageBytes(
   bytes: Uint8Array,
   fileName?: string,
@@ -263,10 +255,6 @@ export async function saveMarkdownImageBytes(
   return ref;
 }
 
-/**
- * Reads an image from a local/picker/Web URI and persists it as an offline
- * Markdown image asset, returning `mindbox-img://<assetName>`.
- */
 export async function saveMarkdownImageFromUri(
   sourceUri: string,
   fileName?: string,
@@ -290,9 +278,6 @@ export async function saveMarkdownImageFromUri(
   return saveMarkdownImageBytes(bytes, fallbackName, mimeType);
 }
 
-/**
- * Opens the system picker for a single supported Markdown image (.png, .jpg/.jpeg, .webp, .gif).
- */
 export async function pickMarkdownImageAsset(): Promise<{
   uri: string;
   name: string;
@@ -368,11 +353,6 @@ async function loadStoredMarkdownImageDataUri(
   }
 }
 
-/**
- * Resolves all `mindbox-img://<assetName>` references in `content` to embedded
- * `data:<mime>;base64,...` URIs, caching loaded images in the LRU.
- * Missing or unreadable refs are left untouched without throwing.
- */
 export async function resolveMarkdownImageRefs(content: string): Promise<string> {
   if (!content || !content.includes(MARKDOWN_IMAGE_PREFIX)) {
     return content;
@@ -412,10 +392,6 @@ export async function resolveMarkdownImageRefs(content: string): Promise<string>
   );
 }
 
-/**
- * Synchronously replaces any cached `mindbox-img://` tokens in `content` and
- * reports whether uncached tokens remain.
- */
 export function resolveCachedMarkdownImageRefsSync(content: string): {
   content: string;
   hasPending: boolean;
@@ -437,10 +413,6 @@ export function resolveCachedMarkdownImageRefsSync(content: string): {
   return { content: nextContent, hasPending };
 }
 
-/**
- * Resolves `mindbox-img://` tokens in a Markdown note synchronously from cache
- * on the first frame when available, and asynchronously loads uncached ones.
- */
 export function useResolvedNote<
   T extends Pick<Note, 'title' | 'format' | 'content'>,
 >(note: T | null | undefined): T | null | undefined {

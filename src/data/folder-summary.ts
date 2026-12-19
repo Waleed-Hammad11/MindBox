@@ -5,10 +5,6 @@ function pluralize(count: number, singular: string): string {
   return `${count} ${singular}${count === 1 ? '' : 's'}`;
 }
 
-/**
- * Builds a permanent-deletion summary across a folder and all nested subfolders,
- * including notes, files, and highlights.
- */
 export async function getFolderDeleteSummary(
   db: MindBoxDB,
   folder: Folder,

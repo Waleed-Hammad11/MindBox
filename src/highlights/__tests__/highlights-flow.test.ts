@@ -9,7 +9,7 @@ function stripTags(html: string): string {
 }
 
 describe('Highlights end-to-end flow (FR-50 to FR-56)', () => {
-  it('saves, updates color/comment, deletes, and cascades with notes in Markdown and HTML', async () => {
+  it('saves and deletes highlights, cascades with notes', async () => {
     const db = new FakeDB();
     await db.initialize();
 

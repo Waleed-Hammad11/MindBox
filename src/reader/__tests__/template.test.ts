@@ -76,7 +76,7 @@ async function runDocumentInJsdom(
 }
 
 describe('HTML top-level scanner, interactive viewer & bridge isolation', () => {
-  it('does not match </body> or <script> inside inline JS strings/comments (no script leak)', async () => {
+  it('does not match body/script tags inside JS strings', async () => {
     const htmlWithExportCode = `<!DOCTYPE html>
 <html>
 <head><title>Canvas Exporter</title></head>
@@ -114,7 +114,7 @@ describe('HTML top-level scanner, interactive viewer & bridge isolation', () => 
     expect(messages.every((m) => m.renderId === 'render-1')).toBe(true);
   });
 
-  it('strips only top-level external loaders without swallowing subsequent inline scripts', () => {
+  it('strips top-level loaders, keeps inline scripts', () => {
     const dirty = `<!DOCTYPE html>
 <html>
 <head>
@@ -161,7 +161,7 @@ describe('HTML top-level scanner, interactive viewer & bridge isolation', () => 
     expect(rendered.match(/<meta\b[^>]*name=["']viewport["']/gi)).toHaveLength(1);
   });
 
-  it('prevents duplicate MindBox bridge init when re-importing exported HTML', async () => {
+  it('no duplicate bridge init on re-imported HTML', async () => {
     const firstExport = renderNoteToHTML(
       { title: 'Exported Note', format: 'markdown', content: '# Section One\n\nBody text' },
       darkTheme,
@@ -184,7 +184,7 @@ describe('HTML top-level scanner, interactive viewer & bridge isolation', () => 
     expect(messages.every((m) => m.renderId === 'fresh-render')).toBe(true);
   });
 
-  it('masks script/style/svg/template/comments for interactive TOC and avoids h-0 collisions', async () => {
+  it('masks protected blocks for TOC, no id collisions', async () => {
     const rawHtml = `<!DOCTYPE html><html><body>
       <!-- <h1>Commented</h1> -->
       <script>var h = '<h1>Inside Script</h1>';</script>
@@ -216,7 +216,7 @@ describe('HTML top-level scanner, interactive viewer & bridge isolation', () => 
     expect(tocMsg?.headings).toEqual(prepared.headings);
   });
 
-  it('scanHtmlTopLevel handles unclosed tags and bare < characters gracefully', () => {
+  it('scanHtmlTopLevel handles unclosed tags', () => {
     const segments = scanHtmlTopLevel('<p>2 < 5 and x > 1</p><script>if (a < b) {}</script>');
     expect(segments.some((s) => s.kind === 'script')).toBe(true);
     expect(segments.some((s) => s.kind === 'text' && s.raw.includes('2 < 5'))).toBe(true);
@@ -233,7 +233,7 @@ describe('Theme CSS vars, Safe Reader typography & explicit direction', () => {
     expect(vars['--border-strong']).toBe(lightTheme.borderStrong);
   });
 
-  it('honors explicit rtl/ltr direction on body blocks while keeping Quiet Study CSS', () => {
+  it('honors explicit rtl/ltr direction on blocks', () => {
     const prepared = prepareRenderedNoteHtml(
       {
         title: 'Study Note',
@@ -266,7 +266,7 @@ describe('Theme CSS vars, Safe Reader typography & explicit direction', () => {
 });
 
 describe('Reader & highlight runtime DOM behavior', () => {
-  it('wraps multiple highlights in a single TreeWalker pass and handles touch taps cleanly', async () => {
+  it('wraps highlights in one pass, handles taps', async () => {
     const highlights: Highlight[] = [
       {
         id: 'hl-1',
@@ -377,7 +377,7 @@ describe('Reader & highlight runtime DOM behavior', () => {
 });
 
 describe('useNoteStore load safety & draft preservation', () => {
-  it('sets loadError without wiping note/notFound, drops stale loads, and preserves dirty draft on cleanup failure', async () => {
+  it('keeps note and draft on load error, drops stale loads', async () => {
     let failGet = false;
     let failUpdate = false;
     const slowResolvers: ((n: unknown) => void)[] = [];

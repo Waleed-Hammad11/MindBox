@@ -25,9 +25,6 @@ interface OfficeFallbackViewProps {
   buttonLabel?: string;
 }
 
-/**
- * Formats a file's display name without duplicating its extension suffix.
- */
 export function formatDisplayFileName(
   file: Pick<FolderFile, 'name' | 'extension'>,
 ): string {
@@ -37,9 +34,6 @@ export function formatDisplayFileName(
   return lowerName.endsWith(lowerExt) ? file.name : `${file.name}${file.extension}`;
 }
 
-/**
- * Shared accessible fallback/error card with 1-tap external app opening.
- */
 export function OfficeFallbackView({
   file,
   icon = 'file-text',

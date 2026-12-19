@@ -113,12 +113,6 @@ function wrapCodeBlock(
 const PRE_BLOCK_RE =
   /<pre(?:\s+((?:"[^"]*"|'[^']*'|[^>"'])*))?>\s*(?:<code(?:\s+((?:"[^"]*"|'[^']*'|[^>"'])*))?>([\s\S]*?)<\/code>\s*<\/pre>|([\s\S]*?)<\/pre>)/gi;
 
-/**
- * Enhances <pre><code>...</code></pre> and standalone <pre>...</pre> blocks
- * with syntax highlighting and a compact header bar displaying language + Copy button.
- * Falls back to escaped plain code (preserving the Copy header) when a single block or
- * cumulative highlighted code exceeds safe DOM budget limits.
- */
 export function enhanceCodeBlocks(html: string): string {
   const { masked, blocks } = maskHtmlBlocks(html, { includeCode: false });
   let remainingBudget = MAX_HIGHLIGHT_TOTAL_CHARS;

@@ -388,7 +388,6 @@ function safeDecodeUtf8(bytes: Uint8Array): string {
   return strFromU8(bytes);
 }
 
-// --- Ordered XML helpers ---
 
 function getOrderedTagName(node: OrderedNode): string | null {
   for (const key of Object.keys(node)) {
@@ -441,7 +440,6 @@ function extractOrderedText(node: OrderedNode): string {
   return out;
 }
 
-// --- Color & CSS helpers ---
 
 function normalizeHexColor(val: string | undefined): string | undefined {
   if (!val) return undefined;
@@ -542,7 +540,6 @@ function resolveAttrColor(
   return applyTintShade(base, getAttr(attrs, tintAttr), getAttr(attrs, shadeAttr));
 }
 
-// --- OOXML Theme, Styles, Numbering, Rels ---
 
 function parseThemeColors(entries: Record<string, Uint8Array>): Record<string, string> {
   const map: Record<string, string> = {};
@@ -579,7 +576,6 @@ function parseThemeColors(entries: Record<string, Uint8Array>): Record<string, s
     if (map.dk2) map.tx2 = map.dk2;
     if (map.lt2) map.bg2 = map.lt2;
   } catch {
-    // Theme XML is optional
   }
   return map;
 }
@@ -931,7 +927,6 @@ function resolveStyleChain(
   return { pStyle, rStyle, headingLevel, numId, ilvl, pageBreakBefore, isQuote };
 }
 
-// --- Numbering ---
 
 interface NumberingLevel {
   numFmt: string;
@@ -1124,7 +1119,6 @@ class ListCounterTracker {
   }
 }
 
-// --- Relationships & Images ---
 
 interface RelEntry {
   id: string;
@@ -1208,7 +1202,6 @@ class ImageBudgetCache {
   }
 }
 
-// --- OMML Math extraction ---
 
 function extractOmmlText(node: OrderedNode): string {
   const tag = getOrderedTagName(node);
@@ -1266,7 +1259,6 @@ function extractOmmlText(node: OrderedNode): string {
     .join('');
 }
 
-// --- OOXML Paragraph & Table parsing ---
 
 interface DocxParseContext {
   entries: Record<string, Uint8Array>;
@@ -1845,7 +1837,6 @@ function parseDocxDocument(
   };
 }
 
-// --- ODT Parser ---
 
 interface OdtStyleInfo {
   pStyle: WordParagraphStyle;
@@ -1994,7 +1985,6 @@ function parseOdtDocument(
       const sOrdered = orderedXmlParser.parse(safeDecodeUtf8(stylesBytes)) as OrderedNode[];
       for (const [k, v] of parseOdtStyles(sOrdered)) styleMap.set(k, v);
     } catch {
-      // Optional
     }
   }
 
@@ -2110,7 +2100,6 @@ function parseOdtDocument(
   return { title, format: 'odt', headings, blocks };
 }
 
-// --- RTF State Machine Parser ---
 
 function decodeRtfHexByte(byteVal: number, useArabic: boolean): string {
   if (byteVal < 0x80) return String.fromCharCode(byteVal);
@@ -2247,7 +2236,6 @@ function parseRtfDocument(bytes: Uint8Array, title: string): WordDocument {
         continue;
       }
 
-      // Control word
       const wordMatch = /^([a-zA-Z]+)(-?\d+)? ?/.exec(raw.slice(i));
       if (!wordMatch) {
         i++;
@@ -2388,7 +2376,6 @@ function parseRtfDocument(bytes: Uint8Array, title: string): WordDocument {
   return { title, format: 'rtf', headings: [], blocks };
 }
 
-// --- Sanitized HTML-as-.doc Parser ---
 
 function decodeHtmlEntities(text: string): string {
   return text
@@ -2477,7 +2464,6 @@ function parseHtmlAsWordDocument(bytes: Uint8Array, title: string): WordDocument
   return { title, format: 'html', headings, blocks };
 }
 
-// --- Public Entry Point ---
 
 export function parseWordBuffer(
   bytes: Uint8Array,
@@ -2555,7 +2541,6 @@ export function parseWordBuffer(
   throw new Error('Unrecognized or corrupted Word document format.');
 }
 
-// --- HTML Builder & Search Highlighter ---
 
 function renderRunStyleAttr(style: WordRunStyle | undefined, paperMode: boolean): string {
   if (!style) return '';

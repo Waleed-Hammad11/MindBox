@@ -3,7 +3,6 @@ import { Folder, FolderFile, Note, Highlight, SettingKey } from './types';
 export interface MindBoxDB {
   initialize(): Promise<void>;
 
-  // Folders
   getFolders(parentId: string | null): Promise<Folder[]>;
   getFolder(id: string): Promise<Folder | null>;
   createFolder(name: string, parentId: string | null): Promise<Folder>;
@@ -15,7 +14,6 @@ export interface MindBoxDB {
   getSubfolderIds(id: string): Promise<string[]>;
   getFolderChildCounts(id: string): Promise<{ folders: number; notes: number; files: number }>;
 
-  // Notes
   getNotes(folderId: string | null): Promise<Note[]>;
   getNoteSummaries(folderId: string | null): Promise<Note[]>;
   getNote(id: string): Promise<Note | null>;
@@ -38,7 +36,6 @@ export interface MindBoxDB {
   updateHighlight(id: string, updates: Partial<Pick<Highlight, 'color' | 'comment'>>): Promise<void>;
   deleteHighlight(id: string): Promise<void>;
 
-  // Settings
   getSetting(key: SettingKey): Promise<string | null>;
   setSetting(key: SettingKey, value: string): Promise<void>;
 }

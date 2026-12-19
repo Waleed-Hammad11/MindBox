@@ -89,9 +89,6 @@ async function withShareMutex<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/**
- * Sanitizes an outgoing filename cleanly without stripping RTL/Unicode characters.
- */
 export function sanitizeOutgoingFilename(raw: string): string {
   const cleaned = raw
     .trim()
@@ -129,10 +126,6 @@ function resolveUniqueStageFilename(desiredFilename: string): string {
   return safe;
 }
 
-/**
- * Stages a native local file inside `cache/mindbox-share-out/<desiredFilename>`
- * so external apps (WhatsApp, Telegram, Gmail) display the exact clean filename.
- */
 export async function stageShareFileInCache(
   sourceUri: string,
   desiredFilename: string,
@@ -147,9 +140,6 @@ export async function stageShareFileInCache(
   return destFile.uri;
 }
 
-/**
- * Stages UTF-8 text or binary bytes inside `cache/mindbox-share-out/<desiredFilename>`.
- */
 export async function writeStagedShareFile(
   desiredFilename: string,
   content: string | Uint8Array,
@@ -161,9 +151,6 @@ export async function writeStagedShareFile(
   return file.uri;
 }
 
-/**
- * Converts HTML into clean readable message text suitable for chat apps.
- */
 export function htmlToReadableText(title: string, html: string): string {
   const withoutHead = html
     .replace(/<!--[\s\S]*?-->/g, '')
@@ -198,9 +185,6 @@ export function htmlToReadableText(title: string, html: string): string {
   return `${cleanTitle}\n\n${stripped}`;
 }
 
-/**
- * Queries installed quick-share apps (WhatsApp, Telegram, Gmail, Discord) + System Share Sheet.
- */
 export async function getQuickShareTargets(): Promise<ShareTarget[]> {
   if (Platform.OS === 'android') {
     const bridge = getNativeShareBridge();
@@ -305,9 +289,6 @@ function triggerWebDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-/**
- * Shares plain/formatted text directly to WhatsApp, Telegram, or the system share sheet.
- */
 export async function shareTextToTarget(params: {
   title?: string;
   text: string;
@@ -367,7 +348,6 @@ export async function shareTextToTarget(params: {
       };
     }
 
-    // Web platform
     if (
       (target?.id === 'whatsapp' || target?.id === 'telegram') &&
       typeof window !== 'undefined' &&
@@ -410,9 +390,6 @@ export async function shareTextToTarget(params: {
   });
 }
 
-/**
- * Shares a file attachment (local URI or Web Blob) to WhatsApp, Telegram, or the system chooser.
- */
 export async function shareFileToTarget(params: {
   localUri?: string;
   filename: string;
@@ -504,7 +481,6 @@ export async function shareFileToTarget(params: {
       return { status: 'downloaded' };
     }
 
-    // Native (Android & iOS)
     let stagedUri: string;
     if (binaryContent !== undefined) {
       stagedUri = await writeStagedShareFile(cleanFilename, binaryContent);
@@ -589,10 +565,6 @@ async function readBinaryPayloadForZip(file: FolderFile): Promise<Uint8Array | n
   return new Uint8Array(await resp.arrayBuffer());
 }
 
-/**
- * Packages a folder (and all nested subfolders, notes, and stored attachments up to 50 MB)
- * into an archive ready for sharing to WhatsApp, Telegram, or Drive.
- */
 export async function buildFolderShareZip(
   db: MindBoxDB,
   folder: Folder,
@@ -694,9 +666,6 @@ export async function buildFolderShareZip(
   };
 }
 
-/**
- * Exports a folder archive `.zip` and opens WhatsApp, Telegram, or the system share sheet.
- */
 export async function shareFolderAsZip(
   db: MindBoxDB,
   folder: Folder,
@@ -712,9 +681,6 @@ export async function shareFolderAsZip(
   });
 }
 
-/**
- * Formats a highlight quote (plus optional comment & source note title) for message sharing.
- */
 export function buildQuoteShareText(
   exact: string,
   comment?: string | null,

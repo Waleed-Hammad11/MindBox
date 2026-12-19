@@ -18,9 +18,7 @@ import {
 import { enhanceCodeBlocks } from './highlight-code';
 
 export interface RenderNoteBodyOptions {
-  /** Whether to stamp `dir="auto"` (or explicit `direction`) on blocks lacking `dir`. Defaults to `true`. */
   autoDir?: boolean;
-  /** Explicit document direction (`'auto' | 'rtl' | 'ltr'`). When omitted, defaults to `'auto'`. */
   direction?: Direction;
 }
 
@@ -206,9 +204,6 @@ function assignHeadingIdsAndAutoDir(
   return restoreHtmlBlocks(out, blocks);
 }
 
-/**
- * Renders either a Markdown or HTML note into sanitized, Reader-ready body HTML.
- */
 export function renderNoteBody(
   note: Pick<Note, 'format' | 'content'>,
   options: RenderNoteBodyOptions = {},
@@ -236,10 +231,6 @@ export function renderNoteBody(
   return assignHeadingIdsAndAutoDir(withTables, options);
 }
 
-/**
- * Renders a comment string with escaped HTML, Markdown formatting, ==highlights==,
- * code blocks, and LaTeX math ($...$, $$...$$, \(...\), \[...\]).
- */
 export function renderCommentToHtml(comment: string): string {
   if (!comment.trim()) return '';
   const { masked, renderedSegments } = extractMathFromMarkdown(comment);

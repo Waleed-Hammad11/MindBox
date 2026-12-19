@@ -51,7 +51,7 @@ describe('Android share & view intent handler', () => {
     expect(isFileShareUrl(null)).toBe(false);
   });
 
-  it('extracts decoded filenames from file:// and content:// URIs and strips UUID cache prefix', () => {
+  it('extracts filenames from file and content URIs', () => {
     expect(
       extractFileNameFromUri('file:///storage/emulated/0/Download/My%20Lecture.md'),
     ).toBe('My Lecture.md');
@@ -65,7 +65,7 @@ describe('Android share & view intent handler', () => {
     ).toBe('lecture.pdf');
   });
 
-  it('imports native share payloads for markdown, html, extensionless text/html, and text snippets', async () => {
+  it('imports shared markdown, html and text snippets', async () => {
     const mdNote = await handleIncomingSharePayload(db, {
       uri: 'content://myfiles/101',
       fileName: 'summary.md',
@@ -136,7 +136,7 @@ describe('Android share & view intent handler', () => {
     ).rejects.toThrow('File is empty.');
   });
 
-  it('handles multi-file SEND_MULTIPLE share batches of PDFs, slides, and notes into target folder', async () => {
+  it('imports multi-file share batches into a folder', async () => {
     const folder = await db.createFolder('Chemistry', null);
     const items = await handleIncomingShareBatch(
       db,
@@ -173,7 +173,7 @@ describe('Android share & view intent handler', () => {
     expect(files.find((f) => f.fileKind === 'pdf')?.name).toBe('lecture');
   });
 
-  it('surfaces partial errors without discarding partial successes and cleans up error cache files', async () => {
+  it('keeps partial successes, cleans error cache files', async () => {
     const partialErrors: string[] = [];
     const detailed = await handleIncomingShareBatchDetailed(db, {
       items: [
@@ -218,7 +218,7 @@ describe('Android share & view intent handler', () => {
     expect(partialErrors).toEqual(['empty.md: File is empty.']);
   });
 
-  it('recovers real filenames via native inspectContentUri for opaque UUID content:// URIs', async () => {
+  it('recovers filenames for opaque UUID content URIs', async () => {
     const originalOS = Platform.OS;
     const originalNative = NativeModules.MindBoxShareIntent;
     const inspectMock = jest.fn().mockResolvedValue({
@@ -243,7 +243,7 @@ describe('Android share & view intent handler', () => {
     }
   });
 
-  it('falls back to HTML <title> when opaque UUID cannot be resolved natively, while preserving real filenames verbatim', async () => {
+  it('falls back to HTML title for unresolved UUID names', async () => {
     const originalOS = Platform.OS;
     const originalNative = NativeModules.MindBoxShareIntent;
     const inspectMock = jest.fn().mockResolvedValue(null);

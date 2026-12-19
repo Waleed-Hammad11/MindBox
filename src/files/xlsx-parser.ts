@@ -976,10 +976,6 @@ function parseOdsWorkbook(
   return { title, sheets };
 }
 
-/**
- * Parses an offline Excel (.xlsx, .xlsm) or OpenDocument Spreadsheet (.ods)
- * byte buffer into sheets, cells, dates, and merged cell ranges.
- */
 export function parseXlsxBuffer(
   bytes: Uint8Array,
   fileName: string = 'Workbook',
@@ -1056,9 +1052,6 @@ function looksNumeric(value: string): boolean {
   return /^-?\d+(?:[.,]\d+)?%?$/.test(value.trim());
 }
 
-/**
- * Builds themed offline HTML plus matching row counts in a single pass.
- */
 export function buildXlsxSheetRender(
   sheet: XlsxSheet,
   theme: Theme,
@@ -1260,10 +1253,6 @@ ${cssVars}
   return { html, matchingRows, totalRows };
 }
 
-/**
- * Renders a single Excel/ODS worksheet into a themed, strict-CSP offline HTML table
- * with sticky column letters, sticky row numbers, search filtering, and pagination.
- */
 export function renderXlsxSheetToHtml(
   sheet: XlsxSheet,
   theme: Theme,

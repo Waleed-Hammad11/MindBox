@@ -52,20 +52,12 @@ interface NativeShareIntentModule {
 const UUID_CACHE_PREFIX_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i;
 
-/**
- * Returns true if the incoming URL points to a shared or opened local/content file
- * rather than an internal app deep link (e.g. mindbox://).
- */
 export function isFileShareUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim().toLowerCase();
   return trimmed.startsWith('content://') || trimmed.startsWith('file://');
 }
 
-/**
- * Extracts a best-effort filename from a file:// or content:// URI,
- * stripping leading `<uuid>_` cache prefixes if present.
- */
 export function extractFileNameFromUri(uri: string): string {
   const withoutQuery = uri.split('?')[0].split('#')[0];
   const lastSlash = withoutQuery.lastIndexOf('/');
@@ -81,9 +73,6 @@ export function extractFileNameFromUri(uri: string): string {
   }
 }
 
-/**
- * Normalizes single or multi-item native share payloads into an array of items.
- */
 export function normalizeShareItems(
   payload: IncomingSharePayload | null | undefined,
 ): IncomingShareItem[] {
@@ -102,10 +91,6 @@ export function normalizeShareItems(
   return [];
 }
 
-/**
- * Reads any pending share intent captured natively by Android MainActivity
- * (ACTION_SEND, ACTION_SEND_MULTIPLE, ACTION_VIEW).
- */
 export async function consumeNativePendingShare(): Promise<IncomingSharePayload | null> {
   if (Platform.OS !== 'android') return null;
   const nativeMod = (NativeModules as Record<string, NativeShareIntentModule | undefined>)
@@ -133,10 +118,6 @@ export function discardShareBatch(payload: IncomingSharePayload | null): void {
   }
 }
 
-/**
- * Imports one or more shared/opened items (notes OR binary attachments) into target folder,
- * returning both succeeded items and any per-item partial errors.
- */
 export async function handleIncomingShareBatchDetailed(
   db: MindBoxDB,
   payload: IncomingSharePayload,
@@ -284,9 +265,6 @@ export async function handleIncomingShareBatchDetailed(
   return { items: results, partialErrors: errors };
 }
 
-/**
- * Imports one or more shared/opened items (notes OR binary attachments) into target folder.
- */
 export async function handleIncomingShareBatch(
   db: MindBoxDB,
   payload: IncomingSharePayload,
@@ -304,9 +282,6 @@ export async function handleIncomingShareBatch(
   return items;
 }
 
-/**
- * Convenience single-note/single-item handler (backwards compatible with existing tests).
- */
 export async function handleIncomingSharePayload(
   db: MindBoxDB,
   payload: IncomingSharePayload,
@@ -317,9 +292,6 @@ export async function handleIncomingSharePayload(
   return firstNote && firstNote.kind === 'note' ? firstNote.note : null;
 }
 
-/**
- * Imports a file from a deep-link / Linking URL (content:// or file://) into MindBox.
- */
 export async function handleIncomingUrl(
   db: MindBoxDB,
   url: string,

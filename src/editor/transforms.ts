@@ -7,10 +7,6 @@ function normalizeSelection(content: string, selection: TextSelection): TextSele
   return { start, end };
 }
 
-/**
- * Wraps the selected text with `before` and `after`, or inserts `placeholder`
- * at the cursor and selects the placeholder so the user can type over it.
- */
 export function wrapSelection(
   content: string,
   selection: TextSelection,
@@ -32,9 +28,6 @@ export function wrapSelection(
   };
 }
 
-/**
- * Finds the start and end character indices of the line(s) covered by selection.
- */
 function getSelectedLineRange(
   content: string,
   selection: TextSelection,
@@ -49,9 +42,6 @@ function getSelectedLineRange(
   return { blockStart, blockEnd };
 }
 
-/**
- * Cycles the current line's heading level: none -> # -> ## -> ### -> none.
- */
 export function cycleHeading(
   content: string,
   selection: TextSelection,
@@ -88,9 +78,6 @@ export function cycleHeading(
   };
 }
 
-/**
- * Toggles a line prefix (e.g. `> `, `- `, `- [ ] `) across all lines in the selection.
- */
 export function toggleLinePrefix(
   content: string,
   selection: TextSelection,
@@ -131,9 +118,6 @@ export function toggleLinePrefix(
   };
 }
 
-/**
- * Toggles sequential numbered list prefixes (`1. `, `2. `, ...) on selected lines.
- */
 export function toggleNumberedList(
   content: string,
   selection: TextSelection,
@@ -174,9 +158,6 @@ export function toggleNumberedList(
   };
 }
 
-/**
- * Inserts or wraps a Markdown link `[text](url)`.
- */
 export function insertLink(
   content: string,
   selection: TextSelection,
@@ -211,10 +192,6 @@ export function insertLink(
   };
 }
 
-/**
- * Inserts a Markdown image `![alt](imageUrl)` cleanly on its own line when
- * surrounded by non-empty lines, or inline on an empty line.
- */
 export function insertImage(
   content: string,
   selection: TextSelection,
@@ -283,11 +260,6 @@ export function applyToolbarAction(
   return toggleLinePrefix(content, selection, LINE_PREFIX_CONFIG[action]);
 }
 
-/**
- * Toggles the N-th Markdown task list checkbox (`- [ ]`, `* [ ]`, `1. [ ]`, `1) [ ]`,
- * including inside blockquotes `> - [ ]`) in `content`,
- * skipping fenced code blocks (``` or ~~~). Returns updated Markdown content.
- */
 export function toggleMarkdownTask(
   content: string,
   taskIndex: number,

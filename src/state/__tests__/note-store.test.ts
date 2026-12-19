@@ -41,7 +41,7 @@ describe('useNoteStore autosave, race guards & serialization', () => {
     jest.useRealTimers();
   });
 
-  it('autosaves 1 second after typing stops and flushes on cleanup without race (FR-11)', async () => {
+  it('autosaves after typing stops, flushes on cleanup', async () => {
     const created = await mockDb.createNote('Draft', 'markdown', null);
     await useNoteStore.getState().loadNote(created.id);
 
@@ -64,7 +64,7 @@ describe('useNoteStore autosave, race guards & serialization', () => {
     expect(useNoteStore.getState().note?.content).toBe('First line\nSecond line');
   });
 
-  it('does not wipe active note or cancel newer load when stale cleanup(expectedId) fires during Edit -> Back race', async () => {
+  it('stale cleanup does not wipe active note or newer load', async () => {
     const n1 = await mockDb.createNote('Note 1', 'markdown', null, 'body 1');
     const n2 = await mockDb.createNote('Note 2', 'markdown', null, 'body 2');
 
@@ -97,7 +97,7 @@ describe('useNoteStore autosave, race guards & serialization', () => {
     expect(useNoteStore.getState().notFound).toBe(false);
   });
 
-  it('does not wipe reloaded same note when an earlier cleanup(expectedId) flush settles late', async () => {
+  it('late cleanup flush does not wipe reloaded note', async () => {
     const n1 = await mockDb.createNote('Note 1', 'markdown', null, 'initial');
     await useNoteStore.getState().loadNote(n1.id);
     useNoteStore.getState().updateContent('edited before unmount');
@@ -122,7 +122,7 @@ describe('useNoteStore autosave, race guards & serialization', () => {
     expect(useNoteStore.getState().isDirty).toBe(false);
   });
 
-  it('serializes concurrent save() calls so the second awaits the first and persists latest edits', async () => {
+  it('serializes saves so latest edits win', async () => {
     const note = await mockDb.createNote('Serial', 'markdown', null, 'v0');
     await useNoteStore.getState().loadNote(note.id);
 

@@ -132,7 +132,7 @@ describe('FakeDB (MindBoxDB contract)', () => {
     expect(await db.getFile(pdf.id)).not.toBeNull();
   });
 
-  it('creates notes with initialContent in one step and returns lightweight folder summaries', async () => {
+  it('creates note with initialContent, returns folder summaries', async () => {
     const folder = await db.createFolder('HTML Notes', null);
     const created = await db.createNote(
       'Big Page',

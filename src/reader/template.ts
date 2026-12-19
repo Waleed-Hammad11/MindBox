@@ -212,11 +212,7 @@ function findRawTextCloseTag(
   };
 }
 
-/**
- * Lightweight HTML5-compliant top-level segment scanner.
- * Recognizes comments, declarations, <script>...</script>, <style>...</style>, and HTML tags
- * without matching tags or quotes inside <script>, <style>, or <!--...--> comments.
- */
+// top-level scan; ignores tags inside script/style/comments
 export function scanHtmlTopLevel(html: string): HtmlTopLevelSegment[] {
   const segments: HtmlTopLevelSegment[] = [];
   let textStart = 0;
@@ -606,10 +602,7 @@ function stripSegments(
   return parts.join('');
 }
 
-/**
- * Strips remote network loaders (CSP meta, remote script/link/iframe/img) ONLY from
- * top-level HTML outside <style>, comments, and inline <script> bodies.
- */
+// only touch top level, not inside style/comments/scripts
 export function stripExternalNetworkLoaders(rawHtml: string): string {
   const segments = scanHtmlTopLevel(rawHtml);
   return stripSegments(segments, { stripMindboxBridge: false });
@@ -1012,10 +1005,7 @@ ${bridge}
   return { html, segments };
 }
 
-/**
- * Renders a self-contained HTML file as a faithful offline Interactive HTML Viewer page
- * with strict network-blocking CSP (no remote scripts/images/connections allowed).
- */
+// wraps the HTML file in a page; CSP blocks all network
 export function renderInteractiveHtmlDocument(
   note: Pick<Note, 'title' | 'content'>,
   options: Pick<
@@ -1088,10 +1078,6 @@ function computeStatsFromPlainText(
   return { words, minutes, headings };
 }
 
-/**
- * Single-pass helper that renders note body once and derives full Reader HTML, TOC headings,
- * plain text for highlight matching, and stats without repeating sanitization/parsing.
- */
 export function prepareRenderedNoteHtml(
   note: Pick<Note, 'title' | 'format' | 'content'>,
   theme: Theme,
@@ -1520,10 +1506,6 @@ ${rootVarsCss}
   return { html, bodyHtml, headings, plainText, stats };
 }
 
-/**
- * Renders a note into a complete offline HTML page styled with CSS variables
- * so theme, font size, direction, and highlights update instantly without reload.
- */
 export function renderNoteToHTML(
   note: Pick<Note, 'title' | 'format' | 'content'>,
   theme: Theme,

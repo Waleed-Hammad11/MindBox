@@ -47,7 +47,7 @@ Detail B`;
     expect(sectionA).toBe('## Part A\nDetail A\n### Nested A1\nMore A1');
   });
 
-  it('ignores headings inside <style>, <svg>, <pre>, <code>, and comments and avoids h-0/data-id collisions', () => {
+  it('ignores headings inside protected blocks', () => {
     const rawHtml = `
       <style>/* <h2>CssFake</h2> */</style>
       <svg><text>Axis</text><h2>SvgFake</h2></svg>
@@ -75,7 +75,7 @@ Detail B`;
     expect(renderedBody).toContain('<h3 id="h-4" dir="auto">Real Third</h3>');
   });
 
-  it('extracts Markdown sections accurately past ~~~ fences and <style>/<svg>/<pre> blocks', () => {
+  it('extracts sections past fences and protected blocks', () => {
     const md = `
 <style>
 # CssCommentLike
@@ -110,7 +110,7 @@ Target body
     );
   });
 
-  it('separates adjacent blocks in extractReadablePlainText and computeNoteStatsFromHtml while preserving stripBodyTags', () => {
+  it('separates blocks in plain text and stats helpers', () => {
     const html = '<p>First.</p><p>Second.</p><table><tr><td>Alpha</td><td>Beta</td></tr></table><p>Line1<br/>Line2</p>';
     expect(stripBodyTags('<p>First.</p><p>Second.</p>')).toBe('First.Second.');
     expect(extractReadablePlainText('<p>First.</p><p>Second.</p>')).toBe('First. Second.');

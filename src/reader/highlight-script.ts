@@ -1,7 +1,3 @@
-/**
- * Generates the WebView DOM highlight & text-selection script.
- * Works uniformly on both Markdown-rendered HTML and sanitized HTML notes.
- */
 export function buildHighlightScript(initialHighlightsJson = '[]'): string {
   return `
   var currentHighlights = ${initialHighlightsJson};

@@ -3,7 +3,7 @@ import { darkTheme } from '../../theme';
 import { buildWordDocumentHtml, parseWordBuffer } from '../docx-parser';
 
 describe('Word (.docx / .odt / .rtf / misnamed .doc) parser and HTML builder', () => {
-  it('parses .docx headings/outline, styles inheritance, theme colors, RTL Arabic, numbering lists, tables with gridSpan/vMerge, PNG/EMF images, OMML math, hyperlinks, and footnotes', () => {
+  it('parses docx headings, tables, images, math and more', () => {
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
     const themeXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -204,7 +204,7 @@ describe('Word (.docx / .odt / .rtf / misnamed .doc) parser and HTML builder', (
     expect(html).toContain('font-size: 18.8px');
   });
 
-  it('parses OpenDocument .odt files with headings, lists, tables, and embedded Pictures', () => {
+  it('parses odt files with headings, lists, tables', () => {
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const contentXml = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content
@@ -242,7 +242,7 @@ describe('Word (.docx / .odt / .rtf / misnamed .doc) parser and HTML builder', (
     expect(html).toContain('colspan="2"');
   });
 
-  it('parses .rtf files skipping header destinations and decoding Unicode + Windows-1256 Arabic', () => {
+  it('parses rtf, decodes Arabic Unicode', () => {
     const rtf =
       '{\\rtf1\\ansi\\ansicpg1256' +
       '{\\fonttbl{\\f0 TahomaRTF;}}' +
@@ -263,7 +263,7 @@ describe('Word (.docx / .odt / .rtf / misnamed .doc) parser and HTML builder', (
     expect(html).not.toContain('MindBoxTest');
   });
 
-  it('sniffs misnamed .doc files (PKZIP, RTF, sanitized HTML) and rejects OLE2 binary .doc', () => {
+  it('sniffs misnamed doc files, rejects OLE2', () => {
     // 1. True OLE2 .doc rejected
     const ole2 = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]);
     expect(() => parseWordBuffer(ole2, 'Legacy.doc', '.doc')).toThrow(
@@ -298,7 +298,7 @@ describe('Word (.docx / .odt / .rtf / misnamed .doc) parser and HTML builder', (
     expect(html).toContain('Body &lt;tag&gt;');
   });
 
-  it('rejects encrypted DOCX/ODT archives and escapes XSS payloads in DOCX text', () => {
+  it('rejects encrypted archives, escapes XSS payloads', () => {
     // PKZIP encryption flag (bit 0 of bytes[6])
     const pkEncrypted = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x01, 0x00]);
     expect(() => parseWordBuffer(pkEncrypted, 'Secret.docx', '.docx')).toThrow(

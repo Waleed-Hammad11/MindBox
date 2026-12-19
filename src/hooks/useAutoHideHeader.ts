@@ -38,9 +38,6 @@ export const INITIAL_AUTO_HIDE_STATE: AutoHideHeaderState = {
   lastFlipAt: null,
 };
 
-/**
- * Pure state transition for scroll-driven header auto-hide with hysteresis and cooldown.
- */
 export function computeNextHeaderHidden({
   state,
   scrollY,
@@ -112,10 +109,6 @@ export function computeNextHeaderHidden({
   };
 }
 
-/**
- * Automatically hides a chrome header on downward scroll in landscape mode,
- * keeping it visible in portrait mode or whenever an overlay is open.
- */
 export function useAutoHideHeader({
   enabled = true,
   hasOpenOverlay = false,

@@ -15,9 +15,6 @@ export interface ShowToastOptions {
   durationMs?: number;
 }
 
-/**
- * Reusable toast state hook with safe timer cleanup on unmount.
- */
 export function useToast(defaultDurationMs = 3200) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

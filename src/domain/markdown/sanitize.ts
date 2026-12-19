@@ -128,10 +128,6 @@ const SVG_ATTRS = [
   'preserveAspectRatio',
 ];
 
-/**
- * Strips remote network URLs and unsafe expressions from inline CSS or <style> blocks
- * so HTML styling stays 100% offline and script-free.
- */
 export function sanitizeCssText(css: string): string {
   return css
     .replace(/<\/style/gi, '')
@@ -172,11 +168,7 @@ function extractBodyInnerHtml(html: string): string {
   return html;
 }
 
-/**
- * Cleans raw HTML before rendering in the Reader WebView.
- * Strips scripts, iframes, forms, external images, event handlers, and javascript: links,
- * while safely preserving offline <style> CSS, <svg> charts, semantic layout tags, and data: images.
- */
+// strips scripts, iframes, forms and external images before rendering
 export function cleanHtml(rawHtml: string): string {
   const preservedStyles: string[] = [];
   PRE_EXTRACT_STYLE_AND_RAW_RE.lastIndex = 0;
@@ -320,11 +312,8 @@ export interface MaskedHtmlBlocks {
 }
 
 export interface MaskHtmlBlocksOptions {
-  /** Whether to also mask `<pre>...</pre>` and `<code>...</code>` blocks (default: true). */
   includeCode?: boolean;
-  /** Sentinel prefix (defaults to PUA `\uE002MBXBLK` containing no Markdown/LaTeX metacharacters). */
   prefix?: string;
-  /** Sentinel suffix (defaults to PUA `\uE003`). */
   suffix?: string;
 }
 
@@ -368,10 +357,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Masks protected HTML blocks (`<style>`, `<svg>`, `<script>`, `<template>`, comments,
- * and optionally `<pre>`/`<code>`) using Private-Use-Area sentinels with zero LaTeX/Markdown metacharacters.
- */
+// PUA sentinels hide blocks so inline transforms skip them
 export function maskHtmlBlocks(
   html: string,
   options: MaskHtmlBlocksOptions = {},
@@ -394,9 +380,6 @@ export function maskHtmlBlocks(
   return { masked, blocks };
 }
 
-/**
- * Restores blocks previously masked by `maskHtmlBlocks`.
- */
 export function restoreHtmlBlocks(
   html: string,
   blocks: string[],
@@ -414,11 +397,6 @@ export function restoreHtmlBlocks(
   });
 }
 
-/**
- * Masks protected container blocks plus individual HTML tags so inline syntax transforms
- * (math, `==highlight==`) preserve safe inline formatting tags while never crossing block boundaries
- * or rewriting attribute values.
- */
 export function maskHtmlForInlineSyntax(
   html: string,
   safeInlineTags: ReadonlySet<string>,
@@ -454,10 +432,6 @@ export function maskHtmlForInlineSyntax(
   return { masked, inlineTags, blocks };
 }
 
-/**
- * Verifies that an inline expression contains no block sentinels (`\uE002`)
- * and that any inline formatting tag sentinels (`\uE000`) inside it are properly balanced.
- */
 export function hasBalancedInlineTags(
   expr: string,
   inlineTags: readonly InlineTagToken[],
@@ -483,9 +457,6 @@ export function hasBalancedInlineTags(
   return stack.length === 0;
 }
 
-/**
- * Restores only inline tag sentinels (`\uE000MBXTAG...\uE001`).
- */
 export function restoreInlineTags(
   html: string,
   inlineTags: readonly InlineTagToken[],
@@ -497,9 +468,6 @@ export function restoreInlineTags(
   });
 }
 
-/**
- * Restores both inline tag sentinels and protected block sentinels produced by `maskHtmlForInlineSyntax`.
- */
 export function restoreInlineMaskedHtml(
   html: string,
   inlineTags: readonly InlineTagToken[],
@@ -508,10 +476,6 @@ export function restoreInlineMaskedHtml(
   return restoreHtmlBlocks(restoreInlineTags(html, inlineTags), blocks);
 }
 
-/**
- * Reads an attribute value from an HTML tag's attribute substring without falsely matching
- * `data-*` prefixes (e.g. `data-id`) or text inside other attributes' quotes.
- */
 export function getHtmlTagAttr(attrs: string, attrName: string): string | null {
   if (!attrs) return null;
   const target = attrName.toLowerCase();
@@ -526,9 +490,6 @@ export function getHtmlTagAttr(attrs: string, attrName: string): string | null {
   return null;
 }
 
-/**
- * Collects all non-empty explicit `id` attribute values across opening tags in an HTML string.
- */
 export function collectExplicitElementIds(html: string): Set<string> {
   const ids = new Set<string>();
   ANY_OPEN_TAG_RE.lastIndex = 0;

@@ -133,7 +133,7 @@ describe('useFolderStore', () => {
     expect(useFolderStore.getState().error).toBe('Unable to load folder.');
   });
 
-  it('rejects circular self and descendant moveItem calls and surfaces error cleanly', async () => {
+  it('rejects circular folder moves with clean error', async () => {
     const root = await mockDb.createFolder('Root', null);
     const child = await mockDb.createFolder('Child', root.id);
     const grandchild = await mockDb.createFolder('Grandchild', child.id);
@@ -160,7 +160,7 @@ describe('useFolderStore', () => {
     expect((await mockDb.getFolder(grandchild.id))?.parentId).toBeNull();
   });
 
-  it('supports folder, note, and file CRUD actions plus moveItem and refresh', async () => {
+  it('folder, note and file CRUD plus move', async () => {
     const targetFolder = await mockDb.createFolder('Target', null);
     await useFolderStore.getState().loadFolder(null);
 
@@ -234,7 +234,7 @@ describe('useFolderStore', () => {
     ).toBe(false);
   });
 
-  it('uses getBatchFolderChildCounts when available and falls back to per-folder counts otherwise', async () => {
+  it('uses batch folder counts, falls back per-folder', async () => {
     const f1 = await mockDb.createFolder('F1', null);
     const f2 = await mockDb.createFolder('F2', null);
     await mockDb.createNote('N1', 'markdown', f1.id);

@@ -7,10 +7,6 @@ export interface MatchedHighlight {
   found: boolean;
 }
 
-/**
- * Locates `highlight.exact` inside `plainText` using `prefix` and `suffix`
- * context to disambiguate repeated phrases. Returns null if `exact` cannot be found.
- */
 export function findHighlightRange(
   plainText: string,
   highlight: Pick<Highlight, 'exact' | 'prefix' | 'suffix'>,
@@ -74,10 +70,6 @@ export function findHighlightRange(
   return { start: bestIdx, end: bestIdx + exact.length };
 }
 
-/**
- * Matches all highlights against plain text in document order.
- * Unmatched highlights are kept with `found: false` so they remain visible in the Notes panel.
- */
 export function matchHighlights(
   plainText: string,
   highlights: Highlight[],

@@ -2,7 +2,7 @@ import { renderLatexExpr, renderMathInHtml, renderLatexToPlainText } from '../ma
 import { renderNoteBody, renderCommentToHtml } from '../render-markdown';
 
 describe('Offline LaTeX math renderer', () => {
-  it('renders fractions, roots, bars, subscripts, superscripts, and Greek symbols', () => {
+  it('renders fractions, roots, sub/super and Greek', () => {
     const expr = renderLatexExpr('\\frac{a}{b} + \\sqrt{x^2} + \\bar{x}_i \\le \\infty');
     expect(expr).toContain('class="m-frac"');
     expect(expr).toContain('<sup>2</sup>');
@@ -11,7 +11,7 @@ describe('Offline LaTeX math renderer', () => {
     expect(expr).toContain('≤ ∞');
   });
 
-  it('renders $...$, $$...$$, \\(...\\), and \\[...\\] in Markdown, HTML, and comments', () => {
+  it('renders all math delimiter forms', () => {
     const input =
       '<p>Inline $x^2$ and \\(Y\\) and price $50.</p><pre><code>$not_math$</code></pre>$$\\sum_{i=1}^n i$$ \\[\\alpha + \\beta\\]';
     const out = renderMathInHtml(input);
@@ -35,7 +35,7 @@ describe('Offline LaTeX math renderer', () => {
     expect(renderLatexToPlainText('\\frac{a}{b} + \\alpha')).toBe('(a)/(b) + α');
   });
 
-  it('renders LaTeX environments, advanced commands, double-escaped delimiters, and avoids currency collisions', () => {
+  it('renders LaTeX environments, avoids currency collisions', () => {
     const md = `
 \\begin{align}
 x &= \\frac{1}{2} \\\\
@@ -91,7 +91,7 @@ Budget range is $500/$300 or ($50, $100).
     expect(bracedAndParen).not.toContain('MINDBOX');
   });
 
-  it('never pairs currency or math delimiters across table cells, blocks, or unbalanced tags', () => {
+  it('never pairs delimiters across cells or unbalanced tags', () => {
     expect(renderMathInHtml('<table><tr><td>$50</td><td>$100</td></tr></table>')).toBe(
       '<table><tr><td>$50</td><td>$100</td></tr></table>',
     );

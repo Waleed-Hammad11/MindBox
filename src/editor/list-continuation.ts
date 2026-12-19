@@ -29,10 +29,6 @@ function matchListLine(line: string): ListMatch | null {
   return null;
 }
 
-/**
- * Finds the index where a single newline was inserted between `prev` and `next`.
- * Returns -1 if the edit was not a single newline insertion.
- */
 function findInsertedNewlineIndex(prev: string, next: string): number {
   if (next.length !== prev.length + 1) return -1;
 
@@ -47,10 +43,6 @@ function findInsertedNewlineIndex(prev: string, next: string): number {
   return diffIndex;
 }
 
-/**
- * Handles FR-14 list continuation when the user presses Enter in a list.
- * Returns `null` when the change was not a list Enter event.
- */
 export function continueListOnEnter(
   prevContent: string,
   nextContent: string,

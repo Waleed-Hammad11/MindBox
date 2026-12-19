@@ -623,7 +623,6 @@ function findRelTargetBySuffix(rels: Map<string, RelEntry>, suffix: string): str
   return undefined;
 }
 
-// --- Color & Theme Helpers ---
 
 function parseHexRgb(hex: string): [number, number, number] | null {
   const clean = hex.replace(/^#/, '').trim();
@@ -864,7 +863,6 @@ function parseClrMapNode(
   return out;
 }
 
-// --- Geometry, Fill, Stroke, Text Extraction Helpers ---
 
 interface XfrmBox {
   xPt: number;
@@ -1395,7 +1393,6 @@ function extractRichParagraphs(
   return paragraphs;
 }
 
-// --- Table Extraction ---
 
 function extractTableBlockOrdered(tblChildren: OrderedNode[]): PptxSlideBlock | null {
   const rows: string[][] = [];
@@ -1519,7 +1516,6 @@ function extractTableElementOrdered(
   };
 }
 
-// --- Image Helpers ---
 
 interface ImageBudget {
   usedBytes: number;
@@ -1602,7 +1598,6 @@ function extractImageDataOrdered(
   return { uri, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}) };
 }
 
-// --- Placeholder & Layout / Master Resolution ---
 
 interface PlaceholderInfo {
   phType?: string;
@@ -2465,7 +2460,6 @@ function parseOoxmlPresentation(
   };
 }
 
-// --- ODP Parsing ---
 
 function odpLengthToPt(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
@@ -2855,10 +2849,6 @@ function parseOdpPresentation(
   };
 }
 
-/**
- * Parses an offline PowerPoint (.pptx, .ppsx) or OpenDocument Presentation (.odp)
- * byte buffer into structured slides, positioned canvas elements, blocks, embedded images, tables, and speaker notes.
- */
 export function parsePptxBuffer(
   bytes: Uint8Array,
   fileName: string = 'Presentation',

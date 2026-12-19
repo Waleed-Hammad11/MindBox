@@ -1,10 +1,5 @@
 import { MindBoxDB } from './db-interface';
 
-/**
- * Populates the database with sample folders and notes for testing.
- * Skips creation if top-level data already exists so repeated taps don't duplicate.
- * Returns true if sample data was inserted, false if data already existed.
- */
 export async function loadSampleData(db: MindBoxDB): Promise<boolean> {
   const [existingFolders, existingNotes, existingFiles] = await Promise.all([
     db.getFolders(null),
@@ -19,11 +14,9 @@ export async function loadSampleData(db: MindBoxDB): Promise<boolean> {
     return false;
   }
 
-  // ── Top-level: University Notes ─────────────────────────
 
   const uniFolder = await db.createFolder('University Notes', null);
 
-  // ── Nested: Data Structures ─────────────────────────────
 
   const dsFolder = await db.createFolder('Data Structures', uniFolder.id);
 
@@ -167,7 +160,6 @@ class LinkedList<T> {
 `,
   );
 
-  // ── Nested: Web Development ─────────────────────────────
 
   const webFolder = await db.createFolder('Web Development', uniFolder.id);
 
@@ -299,7 +291,6 @@ class LinkedList<T> {
 `,
   );
 
-  // ── Top-level: Personal ─────────────────────────────────
 
   const personalFolder = await db.createFolder('Personal', null);
 
