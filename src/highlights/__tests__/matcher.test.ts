@@ -26,7 +26,7 @@ describe('Highlight matching (Section 6 & 10)', () => {
     expect(range).toEqual({ start: 27, end: 32 });
   });
 
-  it('keeps unmatched highlights as found: false and sorts matched highlights by document position', () => {
+  it('keeps unmatched highlights, sorts by position', () => {
     const text = 'First sentence. Second sentence.';
     const hLater = makeHighlight({ id: 'h2', exact: 'Second', createdAt: 1 });
     const hOrphan = makeHighlight({ id: 'h3', exact: 'deleted text', createdAt: 2 });

@@ -31,7 +31,7 @@ describe('web-file-storage IndexedDB and fallback behavior', () => {
     jest.restoreAllMocks();
   });
 
-  it('uses memory fallback when indexedDB is unavailable and cleans up on delete', async () => {
+  it('falls back to memory when IndexedDB is unavailable', async () => {
     delete (globalThis as { indexedDB?: unknown }).indexedDB;
 
     const blob = { size: 12, type: 'application/pdf' } as Blob;

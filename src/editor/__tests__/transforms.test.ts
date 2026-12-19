@@ -11,7 +11,7 @@ import {
 import { continueListOnEnter } from '../list-continuation';
 
 describe('Editor toolbar text transforms', () => {
-  it('wraps selected text or inserts placeholder at cursor for bold/italic/code', () => {
+  it('wraps selection or inserts placeholder', () => {
     const wrapped = wrapSelection('hello world', { start: 6, end: 11 }, '**', '**', 'bold');
     expect(wrapped.content).toBe('hello **world**');
     expect(wrapped.selection).toEqual({ start: 8, end: 13 });
@@ -38,7 +38,7 @@ describe('Editor toolbar text transforms', () => {
     expect(res.content).toBe('Title');
   });
 
-  it('toggles quote, bullet, and checkbox prefixes on single or multiple lines', () => {
+  it('toggles quote, bullet and checkbox prefixes', () => {
     const bullet = toggleLinePrefix('first\nsecond', { start: 0, end: 12 }, '- ');
     expect(bullet.content).toBe('- first\n- second');
 
@@ -73,7 +73,7 @@ describe('Editor toolbar text transforms', () => {
     expect(atCursor.content).toBe('[link text](https://)');
   });
 
-  it('inserts Markdown images cleanly inline or on new lines with proper alt & cursor', () => {
+  it('inserts markdown images inline or on new lines', () => {
     // Empty document + concrete URL places cursor after inserted image
     const concrete = insertImage('', { start: 0, end: 0 }, 'mindbox-img://abc.png', '  Diagram  ');
     expect(concrete.content).toBe('![Diagram](mindbox-img://abc.png)');

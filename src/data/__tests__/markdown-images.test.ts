@@ -121,7 +121,7 @@ describe('Offline Markdown image storage & resolution', () => {
     ).rejects.toThrow(/unsupported/i);
   });
 
-  it('saves native PNG/JPEG/WebP/GIF assets, caches in LRU, and resolves after cache clear', async () => {
+  it('saves native image assets, resolves after cache clear', async () => {
     const pngRef = await saveMarkdownImageBytes(PNG_SAMPLE, 'diagram.PNG');
     const jpgRef = await saveMarkdownImageBytes(JPEG_SAMPLE, 'photo.jpeg');
     const webpRef = await saveMarkdownImageBytes(WEBP_SAMPLE, undefined, 'image/webp');
@@ -159,7 +159,7 @@ describe('Offline Markdown image storage & resolution', () => {
     expect(afterResolveSync.content).toContain('data:image/png;base64,');
   });
 
-  it('caps the in-memory LRU cache at 40 entries and refreshes recency on read', async () => {
+  it('caps LRU cache at 40, refreshes recency on read', async () => {
     const refs: string[] = [];
     for (let i = 0; i < 40; i++) {
       refs.push(await saveMarkdownImageBytes(PNG_SAMPLE, `img_${i}.png`, 'image/png'));
@@ -175,7 +175,7 @@ describe('Offline Markdown image storage & resolution', () => {
     expect(resolveCachedMarkdownImageRefsSync(`![1](${refs[1]})`).hasPending).toBe(true);
   });
 
-  it('persists and resolves Markdown images via IndexedDB/Web storage on Web', async () => {
+  it('persists and resolves markdown images on Web', async () => {
     Platform.OS = 'web';
     const ref = await saveMarkdownImageBytes(PNG_SAMPLE, 'board.png', 'image/png');
     expect(ref.startsWith(MARKDOWN_IMAGE_PREFIX)).toBe(true);
@@ -252,7 +252,7 @@ describe('Offline Markdown image storage & resolution', () => {
     });
   });
 
-  it('resolves cached notes synchronously on first render and uncached notes asynchronously in useResolvedNote', async () => {
+  it('resolves cached notes sync, uncached async', async () => {
     const ref = await saveMarkdownImageBytes(PNG_SAMPLE, 'note-img.png', 'image/png');
     const cachedNote = {
       title: 'Cached',

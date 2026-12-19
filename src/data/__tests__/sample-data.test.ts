@@ -2,7 +2,7 @@ import { FakeDB } from '../fake-db';
 import { loadSampleData } from '../sample-data';
 
 describe('loadSampleData', () => {
-  it('populates sample folders and diverse notes, and avoids duplicates on repeat', async () => {
+  it('populates sample data once, no duplicates on repeat', async () => {
     const db = new FakeDB();
     await db.initialize();
 

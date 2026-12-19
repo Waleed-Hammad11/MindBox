@@ -196,7 +196,7 @@ describe('Toast', () => {
 });
 
 describe('HighlightPopup & SelectionToolbar', () => {
-  it('supports swatch selection, comment saving, full editor, and delete in HighlightPopup', async () => {
+  it('HighlightPopup: colors, comments, delete', async () => {
     const hl = makeHighlight({ id: 'hl-popup', color: 'yellow', comment: 'Initial' });
     const onChangeColor = jest.fn();
     const onSaveComment = jest.fn();
@@ -236,7 +236,7 @@ describe('HighlightPopup & SelectionToolbar', () => {
     expect(onDelete).toHaveBeenCalledWith('hl-popup');
   });
 
-  it('supports swatch selection and relabeled Copy button in SelectionToolbar', async () => {
+  it('SelectionToolbar: swatches and Copy button', async () => {
     const onPickColor = jest.fn();
     const onComment = jest.fn();
     const onCopySelectionMd = jest.fn();

@@ -43,7 +43,7 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(html).toContain('<div class="table-wrap"><table>');
   });
 
-  it('formats fenced code blocks with syntax highlighting tokens and copy header', () => {
+  it('formats fenced code with highlighting and copy header', () => {
     const md = '```typescript\nclass ListNode<T> {\n  // pointer\n  return null;\n}\n```';
     const html = renderNoteBody({ format: 'markdown', content: md });
     expect(html).toContain('class="code-block"');
@@ -53,7 +53,7 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(html).toContain('class="tok-comment">// pointer<');
   });
 
-  it('handles HTML tables with attributes, <pre> variants, C++ fences, and [!warning] callouts', () => {
+  it('handles tables, pre variants, C++ fences, callouts', () => {
     const htmlNote = `<!DOCTYPE html><html><head><title>Hidden Title</title><style>body{color:red}</style></head><body><table class="data"><tr><th>H</th></tr><tr><td>D</td></tr></table><pre class="language-python">def f():\n  return 1</pre><svg><text>246810</text></svg></body></html>`;
     const renderedHtml = renderNoteBody({ format: 'html', content: htmlNote });
     expect(renderedHtml).not.toContain('Hidden Title');
@@ -72,7 +72,7 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(renderedMd).toContain('data-task-index="1"');
   });
 
-  it('prepares single-pass HTML Viewer output fast and strips only remote loaders in interactive mode', () => {
+  it('prepares viewer output, strips remote loaders', () => {
     const bigSection = '<section class="box"><h2>Item</h2><p>Content $x^2$</p></section>\n'.repeat(
       1500,
     );
@@ -94,7 +94,7 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(interactive).toContain('function toggleTab(){return 1;}');
   });
 
-  it('protects <style>, <svg>, <pre>, <code>, and attributes from table wrapping and ==highlight== leaks', () => {
+  it('protects blocks from table wrapping and highlight leaks', () => {
     const htmlNote = `
       <style>.x::before { content: "<table>==css==</table>"; }</style>
       <svg><text><table>==svg==</table></text></svg>
@@ -125,7 +125,7 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(renderedMd).not.toContain('<mark class="md-hl" data-color="yellow">code</mark>');
   });
 
-  it('supports explicit autoDir/direction options and avoids data-id and h-0 ID collisions', () => {
+  it('supports autoDir/direction, no ID collisions', () => {
     const md = '# First\n\n> [!note]\n> Callout text';
     const noAutoDir = renderNoteBody({ format: 'markdown', content: md }, { autoDir: false });
     expect(noAutoDir).toContain('<h1 id="h-0">First</h1>');
@@ -141,7 +141,7 @@ describe('Markdown & HTML rendering pipeline', () => {
     expect(rendered).toContain('<h1 title="id=h-0" id="h-1" dir="auto">Heading</h1>');
   });
 
-  it('guards enhanceCodeBlocks against token span explosion on huge code blocks while keeping Copy header', () => {
+  it('guards enhanceCodeBlocks on huge blocks', () => {
     const hugeCode = 'const x = 123;\n'.repeat(2500); // > 25,000 chars
     const normalCode = 'const ok = 42;';
     const input = `<pre><code class="language-ts">${hugeCode}</code></pre><pre><code class="language-ts">${normalCode}</code></pre>`;

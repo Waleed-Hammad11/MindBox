@@ -71,7 +71,7 @@ describe('File classification & persistent attachment storage', () => {
     jest.clearAllMocks();
   });
 
-  it('classifies markdown, html, pdf, images, word, powerpoint, excel, data, and other files', () => {
+  it('classifies file types by extension and MIME', () => {
     expect(classifyFile('lecture.md')).toEqual({
       category: 'note',
       format: 'markdown',
@@ -93,7 +93,7 @@ describe('File classification & persistent attachment storage', () => {
     expect(classifyFile('archive.zip')).toMatchObject({ fileKind: 'other', extension: '.zip' });
   });
 
-  it('gives explicit extensions precedence over text/html MIME, handles dotfiles, and fixes MIME fallback', () => {
+  it('extension beats MIME, dotfiles handled', () => {
     expect(classifyFile('notes.md', 'text/html')).toEqual({
       category: 'note',
       format: 'markdown',
@@ -121,7 +121,7 @@ describe('File classification & persistent attachment storage', () => {
     expect(resolveMimeType('.pdf', '*/*')).toBe('application/pdf');
   });
 
-  it('computes accurate UTF-8 byte length including multi-byte and surrogate characters', () => {
+  it('computes UTF-8 byte length with multi-byte characters', () => {
     expect(getUtf8ByteLength('abc')).toBe(3);
     expect(getUtf8ByteLength('مرحبا')).toBe(10);
     expect(getUtf8ByteLength('你好')).toBe(6);
@@ -170,7 +170,7 @@ describe('File classification & persistent attachment storage', () => {
     );
   });
 
-  it('cleans up matching PDF thumbnail cache entries when deleting stored PDFs', async () => {
+  it('cleans PDF thumbnails when deleting stored PDFs', async () => {
     const uri = 'file:///mock-docs/mindbox-files/sample.pdf';
     const expectedKey = 'ec58322a27c04eac';
 

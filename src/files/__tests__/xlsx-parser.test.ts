@@ -20,7 +20,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     expect(excelSerialToIsoDate(45292)).toBe('2024-01-01');
   });
 
-  it('parses shared strings, rich text, sparse columns, dates, booleans, and merged cells', () => {
+  it('parses xlsx strings, dates, booleans, merges', () => {
     const workbookXml = `<?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
@@ -153,7 +153,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     expect(wb.sheets[0].rows).toEqual([['Item', '42']]);
   });
 
-  it('throws descriptive errors for legacy .xls, encrypted, and corrupt files', () => {
+  it('errors clearly on legacy, encrypted, corrupt xlsx', () => {
     expect(() =>
       parseXlsxBuffer(new Uint8Array([1, 2, 3]), 'old.xls', '.xls'),
     ).toThrow(/Legacy \.xls/i);
@@ -190,7 +190,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     ).toThrow(/corrupt|unsupported/i);
   });
 
-  it('bounds sparse cells and merges at XFD1048576 without OOM and tracks truncation flags', () => {
+  it('bounds huge sparse sheets, tracks truncation', () => {
     expect(colLettersToIndex('XFD')).toBe(16383);
 
     const styledOnlyXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -248,7 +248,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     expect(rendered.html).toContain('Preview capped at 5000 rows × 256 cols');
   });
 
-  it('preserves leading-zero, hex, and scientific strings verbatim and ignores empty shared-string cells', () => {
+  it('keeps numeric strings verbatim, skips empty cells', () => {
     const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <si><t>FIRST_SHARED</t></si>
@@ -295,7 +295,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     expect(sheet.rows[1]).toEqual(['00123', '0x10', '1e5', '00123', '0x10', '1e5']);
   });
 
-  it('handles date1904 epoch shift, [h]:mm durations without 1900 dates, and fractional times', () => {
+  it('handles date1904, durations, fractional times', () => {
     expect(excelSerialToIsoDate(0, true)).toBe('1904-01-01');
     expect(excelSerialToIsoDate(43830, true)).toBe('2024-01-01');
     expect(excelSerialToIsoDate(59, false)).toBe('1900-02-28');
@@ -353,7 +353,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     expect(sheet.rows[0][2]).not.toContain('1900-');
   });
 
-  it('preserves column alignment for ODS middle-row number-columns-repeated > 20', () => {
+  it('keeps ODS alignment past repeated empty columns', () => {
     const contentXml = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
   <office:body>
@@ -378,7 +378,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     expect(sheet.rows[0][26]).toBe('AA1');
   });
 
-  it('rejects ZIP bombs exceeding per-entry (15 MB) and total (50 MB) uncompressed caps', () => {
+  it('rejects ZIP bombs over entry and total caps', () => {
     const oversizedEntry = new Uint8Array(15 * 1024 * 1024 + 64);
     oversizedEntry.fill(0x20);
     const singleBombZip = zipSync({
@@ -407,7 +407,7 @@ describe('Excel (.xlsx / .ods) parser and HTML renderer', () => {
     ).toThrow(/50 MB/i);
   });
 
-  it('renders distinct empty messages for empty sheets vs unmatched search filters', () => {
+  it('different empty messages for empty sheet vs no hits', () => {
     const emptySheetRes = buildXlsxSheetRender(
       { name: 'Blank', rows: [], merges: [], rowCount: 0, colCount: 0 },
       darkTheme,

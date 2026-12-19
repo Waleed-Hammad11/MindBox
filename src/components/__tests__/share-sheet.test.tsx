@@ -91,7 +91,7 @@ describe('ShareSheet', () => {
     jest.clearAllMocks();
   });
 
-  it('renders WhatsApp, Telegram, More Apps, and Copy targets for a Markdown note and supports format switching', async () => {
+  it('renders share targets for a note and switches format', async () => {
     const onClose = jest.fn();
     const onFeedback = jest.fn();
     const highlights: Highlight[] = [

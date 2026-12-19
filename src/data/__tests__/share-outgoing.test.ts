@@ -67,7 +67,7 @@ describe('Outgoing Share service (WhatsApp, Telegram, OS Share & Folder ZIP)', (
     Platform.OS = originalOs;
   });
 
-  it('sanitizes filenames while preserving Unicode and stripping unsafe characters', () => {
+  it('sanitizes filenames, keeps Unicode', () => {
     expect(sanitizeOutgoingFilename('Lecture #1: Intro?')).toBe('Lecture _1_ Intro_');
     expect(sanitizeOutgoingFilename('ملخص محاضرة 1')).toBe('ملخص محاضرة 1');
     expect(sanitizeOutgoingFilename('   ')).toBe('shared_file');
@@ -118,7 +118,7 @@ describe('Outgoing Share service (WhatsApp, Telegram, OS Share & Folder ZIP)', (
     canOpenSpy.mockRestore();
   });
 
-  it('sends text directly to Android target package or falls back to RN Share', async () => {
+  it('sends text to Android target or falls back to Share', async () => {
     Platform.OS = 'android';
     const shareTextToApp = jest.fn().mockResolvedValue(true);
     nativeRecord.MindBoxShareIntent = { shareTextToApp };
@@ -235,7 +235,7 @@ describe('Outgoing Share service (WhatsApp, Telegram, OS Share & Folder ZIP)', (
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith('Copied note body');
   });
 
-  it('packages folder notes and files into a deduplicated ZIP and skips oversized files', async () => {
+  it('packs folder into deduped ZIP, skips oversized files', async () => {
     const db = new FakeDB();
     await db.initialize();
 

@@ -56,7 +56,7 @@ describe('SQLiteDB reliability, migrations, transactions, and cycle safety', () 
     );
   });
 
-  it('configures WAL, busy_timeout, foreign_keys, and schema version on initialize()', async () => {
+  it('sets WAL, busy timeout, foreign keys, schema version', async () => {
     const handle = createMockSqliteHandle();
     handle.getFirstAsync.mockResolvedValueOnce({ user_version: 0 });
     mockOpenDb.mockResolvedValueOnce(handle as never);
@@ -74,7 +74,7 @@ describe('SQLiteDB reliability, migrations, transactions, and cycle safety', () 
     expect(handle.execAsync).toHaveBeenCalledWith('PRAGMA user_version = 1;');
   });
 
-  it('closes database handle and allows retry if initialize() fails mid-migration', async () => {
+  it('allows retry after failed initialize', async () => {
     const failingHandle = createMockSqliteHandle();
     failingHandle.getFirstAsync.mockResolvedValueOnce({ user_version: 0 });
     failingHandle.withExclusiveTransactionAsync.mockRejectedValueOnce(
@@ -99,7 +99,7 @@ describe('SQLiteDB reliability, migrations, transactions, and cycle safety', () 
     await expect(db.getFolders(null)).resolves.toEqual([]);
   });
 
-  it('prevents moving a folder into itself or a descendant, and stops cycle in getFolderPath', async () => {
+  it('blocks moving folder into itself or descendant', async () => {
     const handle = createMockSqliteHandle();
     handle.getFirstAsync.mockResolvedValueOnce({ user_version: 1 });
     mockOpenDb.mockResolvedValueOnce(handle as never);
@@ -155,7 +155,7 @@ describe('SQLiteDB reliability, migrations, transactions, and cycle safety', () 
     expect(path.map((f) => f.id)).toEqual(['b', 'a']);
   });
 
-  it('deletes recursive folder trees inside an exclusive transaction and cleans stored files afterwards', async () => {
+  it('deletes folder tree in transaction, cleans files', async () => {
     const handle = createMockSqliteHandle();
     handle.getFirstAsync.mockResolvedValueOnce({ user_version: 1 });
     mockOpenDb.mockResolvedValueOnce(handle as never);

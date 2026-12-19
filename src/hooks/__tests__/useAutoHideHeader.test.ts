@@ -41,7 +41,7 @@ describe('computeNextHeaderHidden & useAutoHideHeader', () => {
     expect(result.current.headerHidden).toBe(false);
   });
 
-  it('hides header on downward scroll past thresholds and tracks minimum visible anchor', () => {
+  it('hides header on scroll down past threshold', () => {
     let state = INITIAL_AUTO_HIDE_STATE;
 
     // Below 36px threshold: stays visible, anchor stays 0
@@ -104,7 +104,7 @@ describe('computeNextHeaderHidden & useAutoHideHeader', () => {
     expect(revealedState).toEqual({ hidden: true, anchorY: 50, lastFlipAt: 350 });
   });
 
-  it('reveals header immediately on top snap (scrollY <= 16) even during cooldown', () => {
+  it('reveals header at top even during cooldown', () => {
     const hiddenState = { hidden: true, anchorY: 80, lastFlipAt: 1000 };
 
     const next = computeNextHeaderHidden({
@@ -117,7 +117,7 @@ describe('computeNextHeaderHidden & useAutoHideHeader', () => {
     expect(next).toEqual({ hidden: false, anchorY: 12, lastFlipAt: 1100 });
   });
 
-  it('enforces cooldown hysteresis to prevent bounce oscillation from layout jitter', () => {
+  it('cooldown stops header bouncing from jitter', () => {
     let state = computeNextHeaderHidden({
       state: INITIAL_AUTO_HIDE_STATE,
       scrollY: 64,
@@ -160,7 +160,7 @@ describe('computeNextHeaderHidden & useAutoHideHeader', () => {
     expect(state.hidden).toBe(false);
   });
 
-  it('advances hidden anchor on downward scroll and reveals after 14px upward scroll', () => {
+  it('moves hidden anchor down, reveals on scroll up', () => {
     let state: AutoHideHeaderState = { hidden: true, anchorY: 60, lastFlipAt: 500 };
 
     // Continuing downward scroll updates anchorY to max(anchorY, scrollY)
@@ -192,7 +192,7 @@ describe('computeNextHeaderHidden & useAutoHideHeader', () => {
     expect(state).toEqual({ hidden: false, anchorY: 186, lastFlipAt: 1200 });
   });
 
-  it('forces header visible and resets state when an overlay opens in landscape', async () => {
+  it('forces header visible when overlay opens', async () => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({
       width: 844,
       height: 390,

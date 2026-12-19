@@ -59,7 +59,7 @@ describe('Markdown export & outgoing PDF share helpers', () => {
     expect(sanitizeFilename('   ')).toBe('untitled');
   });
 
-  it('embeds ==highlights== and [^c1] comment footnotes in exported Markdown', () => {
+  it('embeds highlights and footnotes in export', () => {
     const highlights: Highlight[] = [
       {
         id: 'h1',
@@ -106,7 +106,7 @@ describe('Markdown export & outgoing PDF share helpers', () => {
     ).toBe('HTML Lecture\n\nHello world');
   });
 
-  it('stages exported PDF with sanitized note title instead of raw print UUID path', async () => {
+  it('stages PDF export with sanitized title', async () => {
     Platform.OS = 'android';
     const shareFileToApp = jest.fn().mockResolvedValue(true);
     (NativeModules as Record<string, unknown>).MindBoxShareIntent = {

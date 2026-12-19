@@ -178,7 +178,7 @@ describe('Office & Media Viewers', () => {
     jest.useRealTimers();
   });
 
-  it('renders PptxViewer slide canvas, navigates slides, toggles scroll mode, and zooms cleanly', async () => {
+  it('renders PptxViewer, navigates slides, zooms', async () => {
     const origOs = Platform.OS;
     Platform.OS = 'android';
     mockReadStoredFileBytes.mockResolvedValueOnce(buildMinimalPptx());
@@ -218,7 +218,7 @@ describe('Office & Media Viewers', () => {
     }
   });
 
-  it('renders WordViewer docx content, toggles theme mode, zooms, and opens outline', async () => {
+  it('renders WordViewer, theme, zoom, outline', async () => {
     const origOs = Platform.OS;
     Platform.OS = 'android';
     mockReadStoredFileBytes.mockResolvedValueOnce(buildMinimalDocx());

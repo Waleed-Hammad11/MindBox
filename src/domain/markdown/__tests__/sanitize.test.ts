@@ -7,7 +7,7 @@ import {
 } from '../sanitize';
 
 describe('HTML sanitizer (FR-21, FR-22, Section 10)', () => {
-  it('removes scripts, iframes, forms, event handlers, external images, and javascript: links', () => {
+  it('removes scripts, iframes, forms, unsafe links', () => {
     const dirty = `
       <h1>Lecture</h1>
       <script>alert("xss")</script>
@@ -40,7 +40,7 @@ describe('HTML sanitizer (FR-21, FR-22, Section 10)', () => {
     expect(clean).toContain('<details><summary>More</summary>');
   });
 
-  it('strips head/title leaks while preserving offline styles, SVG diagrams, HTML5 tags, and data images', () => {
+  it('strips head leaks, keeps styles and SVG', () => {
     const html = `
       <head>
         <title>DoNotLeak</title>
@@ -65,7 +65,7 @@ describe('HTML sanitizer (FR-21, FR-22, Section 10)', () => {
     expect(clean).toContain('data:image/png;base64,iVBORw0KGgo=');
   });
 
-  it('masks and restores protected HTML blocks case-insensitively and parses exact id attributes', () => {
+  it('masks and restores blocks, parses exact ids', () => {
     const html = `
       <!-- <h2>Commented</h2> -->
       <STYLE>.x { content: "<table>"; }</STYLE>
